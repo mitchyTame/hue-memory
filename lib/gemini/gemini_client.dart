@@ -206,7 +206,10 @@ class GeminiClient {
       'through — either mark is enough. For every done task node add '
       '"done": true and write its text without the tick or line. '
       'Leave "done" off every other node. Keep times and dates in the text '
-      'exactly as written (for example "bolt | 16:50" or "Sunday @ 07:30").';
+      'exactly as written (for example "bolt | 16:50" or "Sunday @ 07:30"). '
+      'A "+" written after a task means a new occurrence: keep it at the '
+      'end of that task\'s text, after a space (for example "Dog walk +"), '
+      'and never drop it or turn it into a word.';
 
   /// Vision → Obsidian Canvas-shaped JSON (`nodes` / `edges`).
   ///
