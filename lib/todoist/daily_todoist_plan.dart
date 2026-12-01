@@ -116,6 +116,7 @@ class PlannedCarry {
     required this.match,
     this.label = '',
     this.included = false,
+    this.useMatch = true,
   });
 
   final String key;
@@ -123,14 +124,18 @@ class PlannedCarry {
   final String label;
   final bool included;
 
+  /// Kept as "Update existing" (true) or sent as a fresh copy ("Create new").
+  final bool useMatch;
+
   String get content => match.content;
 
-  PlannedCarry copyWith({bool? included, LedgerMatch? match}) {
+  PlannedCarry copyWith({bool? included, LedgerMatch? match, bool? useMatch}) {
     return PlannedCarry(
       key: key,
       match: match ?? this.match,
       label: label,
       included: included ?? this.included,
+      useMatch: useMatch ?? this.useMatch,
     );
   }
 }
@@ -258,9 +263,11 @@ class DailyTodoistPlan {
       done.any((d) => d.match != null);
 
   int get updateCount =>
-      creates.where((t) => _taskSendable(t) && t.isUpdate).length;
+      creates.where((t) => _taskSendable(t) && t.isUpdate).length +
+      effectiveCarry.where((c) => c.useMatch).length;
   int get newCount =>
-      creates.where((t) => _taskSendable(t) && !t.isUpdate).length;
+      creates.where((t) => _taskSendable(t) && !t.isUpdate).length +
+      effectiveCarry.where((c) => !c.useMatch).length;
 
   /// Anything to review on screen (items, done lines or label-only sections).
   bool get hasItems =>
@@ -283,7 +290,9 @@ class DailyTodoistPlan {
     };
     return [
       for (final c in carry)
-        if (c.included && !updating.contains(c.match.todoistId)) c,
+        if (c.included &&
+            !(c.useMatch && updating.contains(c.match.todoistId)))
+          c,
     ];
   }
 
@@ -326,16 +335,32 @@ class DailyTodoistPlan {
     return [
       for (final t in sendable) _normalized(_forSend(t), nodeIds),
       for (final c in effectiveCarry)
-        DailyTodoistCreate(
-          content: c.content,
-          label: c.label,
-          priority: c.match.priority,
-          updateTodoistId: c.match.todoistId,
-          previousContent: c.content,
-          previousPriority: c.match.priority,
-          previousDue: c.match.due,
-        ),
+        c.useMatch
+            ? DailyTodoistCreate(
+                content: c.content,
+                label: c.label,
+                priority: c.match.priority,
+                updateTodoistId: c.match.todoistId,
+                previousContent: c.content,
+                previousPriority: c.match.priority,
+                previousDue: c.match.due,
+              )
+            : _carryCopy(c),
     ];
+  }
+
+  /// "Create new" on a carry-over: a fresh task with the same text, label,
+  /// priority and due.
+  static DailyTodoistCreate _carryCopy(PlannedCarry c) {
+    final key = c.match.due;
+    final due = key == null ? null : DateTime.tryParse(key);
+    return DailyTodoistCreate(
+      content: c.content,
+      label: c.label,
+      priority: c.match.priority,
+      dueDate: due,
+      dueHasTime: due != null && key!.contains('T'),
+    );
   }
 
   static DailyTodoistCreate _forSend(PlannedTask t) {
@@ -439,11 +464,15 @@ class DailyTodoistPlan {
     return _with(creates: next);
   }
 
-  /// Switch a matched item between "update the earlier task" and "new task".
+  /// Switch a matched item between "Update existing" and "Create new".
+  /// Choosing either ticks the item (an item unticked because its task is
+  /// completed in Todoist is sent once the user picks what to do with it).
   DailyTodoistPlan setTaskUpdate(int index, bool update) {
-    if (creates[index].match == null) return this;
+    final t = creates[index];
+    if (t.match == null) return this;
+    if (update && t.match!.isGone) return this;
     final next = List<PlannedTask>.from(creates);
-    next[index] = next[index].copyWith(useMatch: update);
+    next[index] = t.copyWith(useMatch: update, included: true);
     return _with(creates: next);
   }
 
@@ -499,19 +528,28 @@ class DailyTodoistPlan {
   DailyTodoistPlan withCarry(List<PlannedCarry> items) =>
       _with(carry: items)._withoutTakenCarry();
 
+  /// Switch a carry-over between "Update existing" and "Create new";
+  /// choosing either keeps it.
+  DailyTodoistPlan setCarryUpdate(int index, bool update) {
+    final next = List<PlannedCarry>.from(carry);
+    next[index] = next[index].copyWith(useMatch: update, included: true);
+    return _with(carry: next);
+  }
+
   DailyTodoistPlan setCarryIncluded(int index, bool included) {
     final next = List<PlannedCarry>.from(carry);
     next[index] = next[index].copyWith(included: included);
     return _with(carry: next);
   }
 
-  /// A carry-over the page itself mentions (updated or ticked) is that item,
-  /// not a second entry.
+  /// A carry-over the page itself mentions (matched or ticked) is that
+  /// item, not a second entry: its own Update existing / Create new choice
+  /// covers it.
   DailyTodoistPlan _withoutTakenCarry() {
     if (carry.isEmpty) return this;
     final taken = {
       for (final t in creates)
-        if (t.match != null && !t.isUnusedOffer) t.match!.todoistId,
+        if (t.match != null) t.match!.todoistId,
       for (final d in done)
         if (d.match != null) d.match!.todoistId,
     };
