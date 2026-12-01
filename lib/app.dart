@@ -1405,8 +1405,6 @@ class _HomeNavigatorState extends State<_HomeNavigator> {
         );
         rootRef = picked?.uri;
       } else {
-        // Desktop needs a plain path here; pickDirectory returns a Uri.
-        // ignore: deprecated_member_use
         rootRef = await FilePicker.getDirectoryPath(
           dialogTitle: 'Choose Obsidian vault folder',
         );

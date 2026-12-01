@@ -16,3 +16,10 @@ updates:
     ignore:
       - dependency-name: google_fonts
         update-types: ["version-update:semver-major"]
+      # file_picker 13.4.x pulls android_file_picker 2.2.x, which fails
+      # `flutter build apk --release` (compileReleaseKotlin). Lift once a
+      # newer release is checked with a local release build.
+      - dependency-name: file_picker
+        versions: [">=13.4.0"]
+      - dependency-name: android_file_picker
+        versions: [">=2.2.0"]
