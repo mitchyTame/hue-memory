@@ -49,6 +49,22 @@ PendingCapture _capture({
 void main() {
   Widget host(Widget child) => MaterialApp(theme: AppTheme.light(), home: child);
 
+  const updateKey = ValueKey('plan-choice-update');
+  const newKey = ValueKey('plan-choice-new');
+
+  List<bool> selected(WidgetTester tester, Key key) => [
+        for (final c in tester.widgetList<ChoiceChip>(find.byKey(key)))
+          c.selected,
+      ];
+
+  Future<void> tapKey(WidgetTester tester, Key key, int index) async {
+    final f = find.byKey(key).at(index);
+    await tester.ensureVisible(f);
+    await tester.pumpAndSettle();
+    await tester.tap(f);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> tapText(WidgetTester tester, String text) async {
     final f = find.text(text);
     await tester.ensureVisible(f);
@@ -284,16 +300,16 @@ void main() {
 
     expect(linkedFor, '20261127-p7k2');
     expect(find.byKey(const ValueKey('plan-linked-banner')), findsOneWidget);
-    expect(find.text('Link to existing'), findsNWidgets(2));
-    expect(find.text('Create new'), findsNothing);
+    expect(find.byKey(updateKey), findsNWidgets(2));
+    expect(find.byKey(newKey), findsNWidgets(2));
+    expect(selected(tester, updateKey), [true, true]);
     expect(find.byKey(const ValueKey('plan-was')), findsOneWidget);
     expect(find.text('was: Call the dentist'), findsOneWidget);
 
     // Switch "Pay rent" to a new task.
-    await tester.tap(find.byKey(const ValueKey('plan-link')).at(1));
-    await tester.pumpAndSettle();
-    expect(find.text('Link to existing'), findsOneWidget);
-    expect(find.text('Create new'), findsOneWidget);
+    await tapKey(tester, newKey, 1);
+    expect(selected(tester, updateKey), [true, false]);
+    expect(selected(tester, newKey), [false, true]);
     expect(find.byKey(const ValueKey('plan-target')), findsOneWidget);
 
     await tapText(tester, 'Send 3 to Todoist');
@@ -303,7 +319,7 @@ void main() {
     ]);
   });
 
-  testWidgets('a plain line offers Link or Create; "+" starts as Create new',
+  testWidgets('a plain line and a "+" line both offer Update or Create',
       (tester) async {
     tester.view.physicalSize = const Size(900, 2000);
     tester.view.devicePixelRatio = 1;
@@ -346,20 +362,19 @@ void main() {
     await tester.tap(find.text('Review'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Link to existing'), findsOneWidget);
-    expect(find.text('Create new'), findsOneWidget);
+    expect(find.byKey(updateKey), findsNWidgets(2));
+    expect(find.byKey(newKey), findsNWidgets(2));
+    expect(selected(tester, updateKey), [true, false]);
     expect(find.byKey(const ValueKey('plan-target')), findsOneWidget);
     // The "+" never shows on the task text.
     expect(find.text('Dog walk +'), findsNothing);
     expect(find.byKey(const ValueKey('plan-text')), findsNWidgets(2));
 
     // Switch the "+" line to the existing task and back.
-    await tester.tap(find.byKey(const ValueKey('plan-link')).at(1));
-    await tester.pumpAndSettle();
-    expect(find.text('Link to existing'), findsNWidgets(2));
-    await tester.tap(find.byKey(const ValueKey('plan-link')).at(1));
-    await tester.pumpAndSettle();
-    expect(find.text('Create new'), findsOneWidget);
+    await tapKey(tester, updateKey, 1);
+    expect(selected(tester, updateKey), [true, true]);
+    await tapKey(tester, newKey, 1);
+    expect(selected(tester, newKey), [false, true]);
 
     await tapText(tester, 'Send 2 to Todoist');
     expect(sentPlan!.effectiveCreates.map((c) => c.updateTodoistId), [
@@ -723,9 +738,12 @@ void main() {
     expect(find.text('Already completed in Todoist'), findsOneWidget);
     expect(find.text('No longer in Todoist'), findsOneWidget);
     expect(
-      find.text('Already completed in Todoist (tick to reopen it)'),
+      find.textContaining('not sent unless you pick'),
       findsOneWidget,
     );
+    // Gym is completed in Todoist: unticked, but both choices are offered.
+    expect(find.byKey(updateKey), findsOneWidget);
+    expect(find.byKey(newKey), findsOneWidget);
 
     await tapText(tester, 'Send 1 to Todoist');
     expect(sentPlan!.effectiveDoneTargets.map((d) => d.todoistId), ['t1']);

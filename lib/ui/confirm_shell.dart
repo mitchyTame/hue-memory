@@ -434,11 +434,11 @@ class _ConfirmShellState extends State<ConfirmShell> {
           ),
           child: Text(
             '${plan.linkedByPageId ? 'This page was already sent' : plan.hasLinkedPage ? 'Looks like a re-capture of an earlier page' : 'Some items are already in Todoist'}: '
-            '${plan.updateCount} linked · ${plan.newCount} new'
+            '${plan.updateCount} update existing · ${plan.newCount} create new'
             '${plan.completeCount > 0 ? ' · ${plan.completeCount} to complete' : ''}'
             '${plan.keptCarryCount > 0 ? ' · ${plan.keptCarryCount} carried' : ''}. '
-            'Linking changes the existing Todoist task instead of adding a '
-            'copy; tap a badge to choose Link to existing or Create new.',
+            'Every matched item offers Update existing or Create new — tap '
+            'to choose.',
             style: textTheme.bodySmall,
           ),
         ),
@@ -481,8 +481,8 @@ class _ConfirmShellState extends State<ConfirmShell> {
         Text('Carry over from your last page', style: textTheme.labelLarge),
         const SizedBox(height: 2),
         Text(
-          'Still open in Todoist. Tick to keep one on today\'s page — it '
-          'links to the existing task, nothing is created.',
+          'Still open in Todoist. Tick to keep one on today\'s page: Update '
+          'existing moves that task here, Create new adds a second copy.',
           key: const ValueKey('plan-carry-hint'),
           style: textTheme.labelSmall?.copyWith(color: MemoryHues.inkMuted),
         ),
@@ -493,6 +493,7 @@ class _ConfirmShellState extends State<ConfirmShell> {
             item: plan.carry[i],
             enabled: enabled,
             onIncluded: (v) => _updatePlan((p) => p.setCarryIncluded(i, v)),
+            onUpdate: (v) => _updatePlan((p) => p.setCarryUpdate(i, v)),
           ),
       ],
       if (plan.done.isNotEmpty) ...[
@@ -977,6 +978,16 @@ class _PlanTaskTile extends StatelessWidget {
                   ),
                 ],
               ),
+              if (task.match case final m?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 12, bottom: 4),
+                  child: UpdateOrCreateChoice(
+                    update: task.isUpdate,
+                    canUpdate: !m.isGone,
+                    enabled: enabled,
+                    onChoose: (v) => onUpdate?.call(v),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.only(left: 12),
                 child: Wrap(
@@ -984,25 +995,12 @@ class _PlanTaskTile extends StatelessWidget {
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    if (showLink || task.match != null || task.create.forceNew)
-                      ActionChip(
+                    if (task.match == null &&
+                        (showLink || task.create.forceNew))
+                      Chip(
                         key: const ValueKey('plan-link'),
-                        label: Text(_linkLabel(task)),
+                        label: Text(task.create.forceNew ? 'new +' : 'new'),
                         visualDensity: VisualDensity.compact,
-                        onPressed: enabled &&
-                                included &&
-                                task.match != null &&
-                                !task.match!.isGone
-                            ? () => onUpdate?.call(!task.isUpdate)
-                            : null,
-                        backgroundColor: task.isUpdate
-                            ? MemoryHues.accentSoft
-                            : MemoryHues.paper,
-                        side: BorderSide(
-                          color: task.isUpdate
-                              ? MemoryHues.accent
-                              : MemoryHues.rule,
-                        ),
                       ),
                     if (task.create.hasDue)
                       InputChip(
@@ -1060,11 +1058,9 @@ class _PlanTaskTile extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(left: 12, top: 4),
                   child: Text(
-                    task.create.forceNew
-                        ? 'Marked + — creates a new task even though '
-                            '"${task.match!.content}" is already in Todoist'
-                        : 'Creates a second task — "${task.match!.content}" '
-                            'is already in Todoist',
+                    '${task.create.forceNew ? 'Marked + — ' : ''}'
+                    'Creates a second task; "${task.match!.content}" stays '
+                    'in Todoist as it is',
                     key: const ValueKey('plan-target'),
                     style: textTheme.labelSmall?.copyWith(
                       color: MemoryHues.inkMuted,
@@ -1101,31 +1097,76 @@ class _PlanTaskTile extends StatelessWidget {
     );
   }
 
-  /// The picker chip: with an existing task to link to it reads
-  /// "Link to existing" / "Create new" and a tap switches; with none, "new"
-  /// (a "+" line says so).
-  static String _linkLabel(PlannedTask task) {
-    final m = task.match;
-    if (m == null) return task.create.forceNew ? 'new +' : 'new';
-    if (m.isGone) return 'Create new';
-    return task.useMatch ? 'Link to existing' : 'Create new';
-  }
-
   /// What Todoist already holds for a matched item.
   static String? _remoteNote(PlannedTask task) {
     final m = task.match;
-    if (m == null || task.isUnusedOffer) return null;
+    if (m == null) return null;
     if (m.isCompleted) {
-      return task.included && task.useMatch
-          ? 'Already completed in Todoist — sending reopens it'
-          : 'Already completed in Todoist (tick to reopen it)';
+      if (!task.included) {
+        return 'Already completed in Todoist — not sent unless you pick '
+            'Update existing (reopens it) or Create new';
+      }
+      return task.useMatch
+          ? 'Already completed in Todoist — Update existing reopens it'
+          : 'Already completed in Todoist — a new task will be created';
     }
     if (m.isGone) {
       return task.included
-          ? 'No longer in Todoist — sending creates it again'
+          ? 'No longer in Todoist, so it cannot be updated — sending creates '
+              'it again'
           : 'No longer in Todoist (tick to create it again)';
     }
     return null;
+  }
+}
+
+/// The choice every matched line offers: "Update existing" (the task already
+/// in Todoist) or "Create new" (a second task). Both are always shown; Update
+/// existing is disabled only when the task no longer exists in Todoist.
+class UpdateOrCreateChoice extends StatelessWidget {
+  const UpdateOrCreateChoice({
+    super.key,
+    required this.update,
+    required this.enabled,
+    required this.onChoose,
+    this.canUpdate = true,
+  });
+
+  final bool update;
+  final bool canUpdate;
+  final bool enabled;
+  final ValueChanged<bool> onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget chip(String label, bool value, Key key, bool allowed) {
+      final selected = update == value;
+      return ChoiceChip(
+        key: key,
+        label: Text(label),
+        visualDensity: VisualDensity.compact,
+        selected: selected,
+        onSelected: enabled && allowed ? (_) => onChoose(value) : null,
+        selectedColor: MemoryHues.accentSoft,
+        side: BorderSide(
+          color: selected ? MemoryHues.accent : MemoryHues.rule,
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        chip(
+          'Update existing',
+          true,
+          const ValueKey('plan-choice-update'),
+          canUpdate,
+        ),
+        chip('Create new', false, const ValueKey('plan-choice-new'), true),
+      ],
+    );
   }
 }
 
@@ -1135,11 +1176,13 @@ class _PlanCarryTile extends StatelessWidget {
     required this.item,
     required this.enabled,
     required this.onIncluded,
+    required this.onUpdate,
   });
 
   final PlannedCarry item;
   final bool enabled;
   final ValueChanged<bool> onIncluded;
+  final ValueChanged<bool> onUpdate;
 
   @override
   Widget build(BuildContext context) {
@@ -1147,27 +1190,42 @@ class _PlanCarryTile extends StatelessWidget {
     final due = item.match.due;
     return Card(
       margin: const EdgeInsets.only(bottom: 6),
-      child: CheckboxListTile(
-        key: const ValueKey('plan-carry-include'),
-        value: item.included,
-        onChanged: enabled ? (v) => onIncluded(v ?? false) : null,
-        controlAffinity: ListTileControlAffinity.leading,
-        dense: true,
-        title: Text(
-          item.content,
-          key: const ValueKey('plan-carry-text'),
-          style: textTheme.titleMedium?.copyWith(
-            color: item.included ? MemoryHues.ink : MemoryHues.inkMuted,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CheckboxListTile(
+            key: const ValueKey('plan-carry-include'),
+            value: item.included,
+            onChanged: enabled ? (v) => onIncluded(v ?? false) : null,
+            controlAffinity: ListTileControlAffinity.leading,
+            dense: true,
+            title: Text(
+              item.content,
+              key: const ValueKey('plan-carry-text'),
+              style: textTheme.titleMedium?.copyWith(
+                color: item.included ? MemoryHues.ink : MemoryHues.inkMuted,
+              ),
+            ),
+            subtitle: Text(
+              [
+                'Carry over',
+                if (item.label.isNotEmpty) '#${item.label}',
+                if (due != null && due.isNotEmpty) 'due $due',
+              ].join(' · '),
+              style: textTheme.labelSmall?.copyWith(
+                color: MemoryHues.inkMuted,
+              ),
+            ),
           ),
-        ),
-        subtitle: Text(
-          [
-            'Carry over',
-            if (item.label.isNotEmpty) '#${item.label}',
-            if (due != null && due.isNotEmpty) 'due $due',
-          ].join(' · '),
-          style: textTheme.labelSmall?.copyWith(color: MemoryHues.inkMuted),
-        ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+            child: UpdateOrCreateChoice(
+              update: item.useMatch,
+              enabled: enabled,
+              onChoose: onUpdate,
+            ),
+          ),
+        ],
       ),
     );
   }
