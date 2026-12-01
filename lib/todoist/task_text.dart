@@ -91,8 +91,9 @@ class TaskText {
   /// `call mum 4pm`, `post office 28/11` → `bolt`, `call mum`,
   /// `post office`). Falls back to [normalize] when nothing would be left.
   static String core(String raw) {
-    final full = normalize(raw);
-    final dated = DuePhrase.extract(withoutMarks(raw), pageDate: _anyDay);
+    final unmarked = splitNewMarker(withoutMarks(raw)).text;
+    final full = normalize(unmarked);
+    final dated = DuePhrase.extract(unmarked, pageDate: _anyDay);
     var t = dated == null ? full : normalize(dated.content);
     if (t.isEmpty) t = full;
     var changed = true;
@@ -132,6 +133,34 @@ class TaskText {
     final content = raw.substring(0, m.start).trim();
     if (content.isEmpty) return null;
     return (content: content, time: TaskTime(hour, minute));
+  }
+
+  static final RegExp _plusToken = RegExp(r'(?:^|\s)\+(?=\s|$)');
+
+  /// The "+" marker: a paper line with a standalone "+" at its end (or just
+  /// before its date words) is a new occurrence — "Dog walk +",
+  /// "Dog walk +  | 07:00", "Dog walk | 07:00 +", "Dog walk + tomorrow".
+  ///
+  /// Returns the line without the marker. A "+" inside a word (`C++`, `B+`,
+  /// `a+b`), a leading bullet "+ item", or "1 + 1" is not a marker. `@`, `|`
+  /// and `!` after it are left for the date / priority readers.
+  static ({String text, bool isNew}) splitNewMarker(String raw) {
+    final text = raw.trim();
+    final marks = _plusToken.allMatches(text).toList();
+    for (final m in marks.reversed) {
+      final before = text.substring(0, m.start).trimRight();
+      if (before.isEmpty) continue;
+      final rest = text.substring(m.end).trim();
+      final ok = rest.isEmpty ||
+          RegExp(r'^[|@!]').hasMatch(rest) ||
+          DuePhrase.readsAsDate(rest, pageDate: _anyDay);
+      if (!ok) continue;
+      return (
+        text: rest.isEmpty ? before : '$before $rest',
+        isNew: true,
+      );
+    }
+    return (text: text, isNew: false);
   }
 
   /// Index of the candidate a done line refers to: the same [core] text,

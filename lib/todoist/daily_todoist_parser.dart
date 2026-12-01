@@ -14,6 +14,7 @@ class DailyTodoistCreate {
     this.dueHasTime = false,
     this.dueString,
     this.duePhrase,
+    this.forceNew = false,
     this.extraParentNodeIds = const [],
     this.requestId,
     this.updateTodoistId,
@@ -52,6 +53,10 @@ class DailyTodoistCreate {
   /// The date words as written on paper (without `@` / `|`).
   final String? duePhrase;
 
+  /// Written with a trailing "+" on paper: a new occurrence. Review starts
+  /// it as "Create new" and never links it on its own.
+  final bool forceNew;
+
   bool get hasDue => dueDate != null || dueString != null;
 
   /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` (local) or the Todoist due string, for
@@ -85,6 +90,7 @@ class DailyTodoistCreate {
       dueHasTime: due.date != null && due.hasTime,
       dueString: due.date == null ? due.dueString : null,
       duePhrase: due.phrase,
+      forceNew: forceNew,
       extraParentNodeIds: extraParentNodeIds,
       requestId: requestId,
       updateTodoistId: updateTodoistId,
@@ -156,6 +162,7 @@ class DailyTodoistCreate {
       dueHasTime: clearDue ? false : (dueHasTime ?? this.dueHasTime),
       dueString: clearDue ? null : dueString,
       duePhrase: clearDue ? null : duePhrase,
+      forceNew: forceNew,
       extraParentNodeIds: extraParentNodeIds ?? this.extraParentNodeIds,
       requestId: clearUpdate ? null : (requestId ?? this.requestId),
       updateTodoistId:
@@ -320,13 +327,18 @@ class DailyTodoistParser {
     String? parentNodeId,
     DateTime? pageDate,
   }) {
-    final found = DuePhrase.extract(text, pageDate: pageDate ?? DateTime.now());
+    final marked = TaskText.splitNewMarker(text);
+    final found = DuePhrase.extract(
+      marked.text,
+      pageDate: pageDate ?? DateTime.now(),
+    );
     return DailyTodoistCreate(
-      content: found?.content ?? text,
+      content: found?.content ?? marked.text,
       label: label,
       priority: priority,
       nodeId: nodeId,
       parentNodeId: parentNodeId,
+      forceNew: marked.isNew,
     ).withDue(found?.due);
   }
 
@@ -404,13 +416,13 @@ class DailyTodoistParser {
   }) {
     switch (active.kind) {
       case DailySectionKind.done:
-        done.add(content);
+        done.add(TaskText.splitNewMarker(content).text);
       case DailySectionKind.create:
         final label = active.label;
         if (label == null || label.isEmpty) return;
         // Ticked off on paper: close the existing task, don't create it.
         if (ticked) {
-          done.add(content);
+          done.add(TaskText.splitNewMarker(content).text);
           return;
         }
         creates.add(

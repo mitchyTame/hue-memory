@@ -141,6 +141,13 @@ class DuePhrase {
     return (content: content, due: due);
   }
 
+  /// The whole of [text] reads as a date / time (no task words left).
+  static bool readsAsDate(String text, {required DateTime pageDate}) {
+    final clean = cleanPhrase(text);
+    if (clean.isEmpty) return false;
+    return _parseTokens(_tokens(clean), pageDate, afterMarker: true) != null;
+  }
+
   /// Read a phrase typed in the review checklist. Unknown phrases still go
   /// to Todoist as written (shown as "Todoist will read: …").
   static TaskDue? parsePhrase(String phrase, {required DateTime pageDate}) {

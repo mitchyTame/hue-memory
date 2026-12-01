@@ -83,6 +83,9 @@ class PlannedTask {
   /// Sending will update an existing Todoist task (a gone task cannot be).
   bool get isUpdate => match != null && useMatch && !match!.isGone;
 
+  /// A "+" line that was offered an existing task but starts as "Create new".
+  bool get isUnusedOffer => match != null && create.forceNew && !useMatch;
+
   /// Sending reopens the matched task first — only when the user ticked an
   /// item whose Todoist task is already completed.
   bool get reopens => isUpdate && match!.isCompleted;
@@ -99,6 +102,35 @@ class PlannedTask {
       included: included ?? this.included,
       match: match ?? this.match,
       useMatch: useMatch ?? this.useMatch,
+    );
+  }
+}
+
+/// An open task from the last daily page that today's page does not mention:
+/// offered for review as "Carry over". Unchecked by default, so nothing is
+/// added silently; keeping it re-links the existing Todoist task to today's
+/// page (nothing is created).
+class PlannedCarry {
+  const PlannedCarry({
+    required this.key,
+    required this.match,
+    this.label = '',
+    this.included = false,
+  });
+
+  final String key;
+  final LedgerMatch match;
+  final String label;
+  final bool included;
+
+  String get content => match.content;
+
+  PlannedCarry copyWith({bool? included, LedgerMatch? match}) {
+    return PlannedCarry(
+      key: key,
+      match: match ?? this.match,
+      label: label,
+      included: included ?? this.included,
     );
   }
 }
@@ -167,6 +199,7 @@ class DailyTodoistPlan {
     this.liveChecked = false,
     this.remoteChecked = false,
     this.pageDate,
+    this.carry = const [],
   });
 
   factory DailyTodoistPlan.fromParse(
@@ -190,6 +223,9 @@ class DailyTodoistPlan {
   final List<PlannedTask> creates;
   final List<PlannedDone> done;
   final List<String> sectionLabels;
+
+  /// Open tasks of the last daily page, offered to keep (see [PlannedCarry]).
+  final List<PlannedCarry> carry;
 
   /// Earlier capture this page was recognised as a re-capture of (set by
   /// [LedgerLinker]); null for a page seen for the first time.
@@ -218,7 +254,8 @@ class DailyTodoistPlan {
 
   /// At least one item matched an earlier task (ledger or live).
   bool get hasLinks =>
-      creates.any((t) => t.match != null) || done.any((d) => d.match != null);
+      creates.any((t) => t.match != null && !t.isUnusedOffer) ||
+      done.any((d) => d.match != null);
 
   int get updateCount =>
       creates.where((t) => _taskSendable(t) && t.isUpdate).length;
@@ -227,11 +264,31 @@ class DailyTodoistPlan {
 
   /// Anything to review on screen (items, done lines or label-only sections).
   bool get hasItems =>
-      creates.isNotEmpty || done.isNotEmpty || sectionLabels.isNotEmpty;
+      creates.isNotEmpty ||
+      done.isNotEmpty ||
+      carry.isNotEmpty ||
+      sectionLabels.isNotEmpty;
 
   int get includedCount =>
       creates.where((t) => _taskSendable(t)).length +
-      done.where((d) => d.sendable).length;
+      done.where((d) => d.sendable).length +
+      effectiveCarry.length;
+
+  /// Kept carry-overs that will be re-linked to today's page. A carry-over
+  /// whose task an item of this page already updates is not sent twice.
+  List<PlannedCarry> get effectiveCarry {
+    final updating = {
+      for (final t in creates)
+        if (_taskSendable(t) && t.isUpdate) t.match!.todoistId,
+    };
+    return [
+      for (final c in carry)
+        if (c.included && !updating.contains(c.match.todoistId)) c,
+    ];
+  }
+
+  int get carryCount => carry.length;
+  int get keptCarryCount => effectiveCarry.length;
 
   /// Ticked items that will close a task.
   int get completeCount => done.where((d) => d.sendable).length;
@@ -267,8 +324,17 @@ class DailyTodoistPlan {
         if (t.create.nodeId != null) t.create.nodeId!,
     };
     return [
-      for (final t in sendable)
-        _normalized(_forSend(t), nodeIds),
+      for (final t in sendable) _normalized(_forSend(t), nodeIds),
+      for (final c in effectiveCarry)
+        DailyTodoistCreate(
+          content: c.content,
+          label: c.label,
+          priority: c.match.priority,
+          updateTodoistId: c.match.todoistId,
+          previousContent: c.content,
+          previousPriority: c.match.priority,
+          previousDue: c.match.due,
+        ),
     ];
   }
 
@@ -394,7 +460,19 @@ class DailyTodoistPlan {
     final next = [
       for (var i = 0; i < creates.length; i++)
         matches.containsKey(i)
-            ? _settle(creates[i].copyWith(match: matches[i], useMatch: true))
+            ? _settle(
+                creates[i].copyWith(
+                  match: matches[i],
+                  // A "+" line is offered the match but starts as "Create new"
+                  // — unless the match is this very page already sent
+                  // (a retry), which must not be created twice.
+                  useMatch: !creates[i].create.forceNew ||
+                      ((linkedByPageId || this.linkedByPageId) &&
+                          matches[i]!.pageId != null &&
+                          matches[i]!.pageId ==
+                              (linkedPageId ?? this.linkedPageId)),
+                ),
+              )
             : creates[i],
     ];
     final nextDone = [
@@ -406,6 +484,7 @@ class DailyTodoistPlan {
     return DailyTodoistPlan(
       creates: next,
       done: nextDone,
+      carry: carry,
       sectionLabels: sectionLabels,
       linkedPageId: linkedPageId ?? this.linkedPageId,
       linkedByPageId: linkedByPageId || this.linkedByPageId,
@@ -413,7 +492,34 @@ class DailyTodoistPlan {
       liveChecked: liveChecked ?? this.liveChecked,
       remoteChecked: remoteChecked,
       pageDate: pageDate,
-    );
+    )._withoutTakenCarry();
+  }
+
+  /// Offer [items] as "Carry over" (see [LedgerLinker.carryOver]).
+  DailyTodoistPlan withCarry(List<PlannedCarry> items) =>
+      _with(carry: items)._withoutTakenCarry();
+
+  DailyTodoistPlan setCarryIncluded(int index, bool included) {
+    final next = List<PlannedCarry>.from(carry);
+    next[index] = next[index].copyWith(included: included);
+    return _with(carry: next);
+  }
+
+  /// A carry-over the page itself mentions (updated or ticked) is that item,
+  /// not a second entry.
+  DailyTodoistPlan _withoutTakenCarry() {
+    if (carry.isEmpty) return this;
+    final taken = {
+      for (final t in creates)
+        if (t.match != null && !t.isUnusedOffer) t.match!.todoistId,
+      for (final d in done)
+        if (d.match != null) d.match!.todoistId,
+    };
+    final kept = [
+      for (final c in carry)
+        if (!taken.contains(c.match.todoistId)) c,
+    ];
+    return kept.length == carry.length ? this : _with(carry: kept);
   }
 
   /// Every Todoist task id the review linked to (creates and done lines).
@@ -422,6 +528,7 @@ class DailyTodoistPlan {
           if (t.match != null) t.match!.todoistId,
         for (final d in done)
           if (d.match != null) d.match!.todoistId,
+        for (final c in carry) c.match.todoistId,
       };
 
   /// Apply Todoist's live state to every match. A completed or gone task is
@@ -443,6 +550,13 @@ class DailyTodoistPlan {
         for (final d in done)
           d.match == null ? d : _settleDone(d.copyWith(match: apply(d.match))),
       ],
+      // Already completed or deleted in Todoist: nothing left to carry.
+      carry: [
+        for (final c in carry)
+          if (states[c.match.todoistId] != RemoteState.completed &&
+              states[c.match.todoistId] != RemoteState.gone)
+            c.copyWith(match: apply(c.match)),
+      ],
       sectionLabels: sectionLabels,
       linkedPageId: linkedPageId,
       linkedByPageId: linkedByPageId,
@@ -455,7 +569,7 @@ class DailyTodoistPlan {
 
   static PlannedTask _settle(PlannedTask t) {
     final m = t.match;
-    if (m == null) return t;
+    if (m == null || t.isUnusedOffer) return t;
     if (m.isCompleted || m.isGone) return t.copyWith(included: false);
     return t;
   }
@@ -494,10 +608,12 @@ class DailyTodoistPlan {
   DailyTodoistPlan _with({
     List<PlannedTask>? creates,
     List<PlannedDone>? done,
+    List<PlannedCarry>? carry,
   }) {
     return DailyTodoistPlan(
       creates: creates ?? this.creates,
       done: done ?? this.done,
+      carry: carry ?? this.carry,
       sectionLabels: sectionLabels,
       linkedPageId: linkedPageId,
       linkedByPageId: linkedByPageId,

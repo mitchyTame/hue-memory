@@ -13,7 +13,15 @@ import 'package:hue_memory/ui/confirm_shell.dart';
 import 'package:hue_memory/ui/todoist_retry_card.dart';
 import 'package:material_ui/material_ui.dart';
 
-PendingCapture _capture() {
+PendingCapture _capture({
+  List<String> lines = const [
+    'high:',
+    '- Call dentist',
+    '- Pay rent',
+    'done:',
+    '- Ship release',
+  ],
+}) {
   final bytes = Uint8List.fromList(
     File('test/fixtures/pixel.png').readAsBytesSync(),
   );
@@ -24,13 +32,7 @@ PendingCapture _capture() {
     meaning: MeaningResult(
       detectedGlyph: '·',
       regions: [
-        for (final (i, line) in [
-          'high:',
-          '- Call dentist',
-          '- Pay rent',
-          'done:',
-          '- Ship release',
-        ].indexed)
+        for (final (i, line) in lines.indexed)
           OcrRegion(
             id: 'n$i',
             text: line,
@@ -282,22 +284,156 @@ void main() {
 
     expect(linkedFor, '20261127-p7k2');
     expect(find.byKey(const ValueKey('plan-linked-banner')), findsOneWidget);
-    expect(find.text('update'), findsNWidgets(2));
-    expect(find.text('new'), findsNothing);
+    expect(find.text('Link to existing'), findsNWidgets(2));
+    expect(find.text('Create new'), findsNothing);
     expect(find.byKey(const ValueKey('plan-was')), findsOneWidget);
     expect(find.text('was: Call the dentist'), findsOneWidget);
 
     // Switch "Pay rent" to a new task.
     await tester.tap(find.byKey(const ValueKey('plan-link')).at(1));
     await tester.pumpAndSettle();
-    expect(find.text('update'), findsOneWidget);
-    expect(find.text('new'), findsOneWidget);
+    expect(find.text('Link to existing'), findsOneWidget);
+    expect(find.text('Create new'), findsOneWidget);
+    expect(find.byKey(const ValueKey('plan-target')), findsOneWidget);
 
     await tapText(tester, 'Send 3 to Todoist');
     expect(sentPlan!.effectiveCreates.map((c) => c.updateTodoistId), [
       'old-1',
       null,
     ]);
+  });
+
+  testWidgets('a plain line offers Link or Create; "+" starts as Create new',
+      (tester) async {
+    tester.view.physicalSize = const Size(900, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final earlier = [
+      LedgerEntry(
+        todoistId: 'dog-1',
+        content: 'Dog walk',
+        pageId: 'earlier-page',
+        createdAt: DateTime.utc(2026, 11, 26),
+      ),
+      LedgerEntry(
+        todoistId: 'dog-2',
+        content: 'Dog walk',
+        pageId: 'earlier-page',
+        createdAt: DateTime.utc(2026, 11, 26),
+      ),
+    ];
+    DailyTodoistPlan? sentPlan;
+    await tester.pumpWidget(
+      host(
+        ConfirmShell(
+          capture: _capture(lines: ['high:', '- Dog walk', '- Dog walk +']),
+          todoistPlanner: DailyTodoistPlanner(),
+          todoistLinker: (plan, pageId) async =>
+              LedgerLinker.link(plan, earlier, pageId: pageId),
+          onSendTodoist: ({
+            required title,
+            required noteBody,
+            required regions,
+            required plan,
+          }) async {
+            sentPlan = plan;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Link to existing'), findsOneWidget);
+    expect(find.text('Create new'), findsOneWidget);
+    expect(find.byKey(const ValueKey('plan-target')), findsOneWidget);
+    // The "+" never shows on the task text.
+    expect(find.text('Dog walk +'), findsNothing);
+    expect(find.byKey(const ValueKey('plan-text')), findsNWidgets(2));
+
+    // Switch the "+" line to the existing task and back.
+    await tester.tap(find.byKey(const ValueKey('plan-link')).at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('Link to existing'), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('plan-link')).at(1));
+    await tester.pumpAndSettle();
+    expect(find.text('Create new'), findsOneWidget);
+
+    await tapText(tester, 'Send 2 to Todoist');
+    expect(sentPlan!.effectiveCreates.map((c) => c.updateTodoistId), [
+      'dog-1',
+      null,
+    ]);
+  });
+
+  testWidgets('an open task from the last page shows as Carry over, unchecked',
+      (tester) async {
+    tester.view.physicalSize = const Size(900, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final earlier = [
+      LedgerEntry(
+        todoistId: 'p-1',
+        content: 'Pharmacy',
+        pageId: 'yesterday',
+        createdAt: DateTime.utc(2026, 11, 26),
+      ),
+      LedgerEntry(
+        todoistId: 'p-2',
+        content: 'Post office',
+        pageId: 'yesterday',
+        createdAt: DateTime.utc(2026, 11, 26),
+      ),
+    ];
+    DailyTodoistPlan? sentPlan;
+    await tester.pumpWidget(
+      host(
+        ConfirmShell(
+          capture: _capture(lines: ['high:', '- Buy milk']),
+          todoistPlanner: DailyTodoistPlanner(),
+          todoistLinker: (plan, pageId) async =>
+              LedgerLinker.link(plan, earlier, pageId: pageId),
+          onSendTodoist: ({
+            required title,
+            required noteBody,
+            required regions,
+            required plan,
+          }) async {
+            sentPlan = plan;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Carry over from your last page'), findsOneWidget);
+    expect(find.byKey(const ValueKey('plan-carry-include')), findsNWidgets(2));
+    expect(find.text('Pharmacy'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<CheckboxListTile>(
+            find.byKey(const ValueKey('plan-carry-include')),
+          )
+          .every((c) => !c.value!),
+      isTrue,
+    );
+    expect(find.text('Send 1 to Todoist'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('plan-carry-include')).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Send 2 to Todoist'), findsOneWidget);
+
+    await tapText(tester, 'Send 2 to Todoist');
+    expect(sentPlan!.effectiveCreates.map((c) => c.content), [
+      'Buy milk',
+      'Pharmacy',
+    ]);
+    expect(sentPlan!.effectiveCreates.last.updateTodoistId, 'p-1');
   });
 
   testWidgets('a first-time page shows no update/new badges', (tester) async {

@@ -434,10 +434,11 @@ class _ConfirmShellState extends State<ConfirmShell> {
           ),
           child: Text(
             '${plan.linkedByPageId ? 'This page was already sent' : plan.hasLinkedPage ? 'Looks like a re-capture of an earlier page' : 'Some items are already in Todoist'}: '
-            '${plan.updateCount} update · ${plan.newCount} new'
-            '${plan.completeCount > 0 ? ' · ${plan.completeCount} to complete' : ''}. '
-            'Updates change the existing Todoist task instead of adding a '
-            'copy; tap a badge to switch.',
+            '${plan.updateCount} linked · ${plan.newCount} new'
+            '${plan.completeCount > 0 ? ' · ${plan.completeCount} to complete' : ''}'
+            '${plan.keptCarryCount > 0 ? ' · ${plan.keptCarryCount} carried' : ''}. '
+            'Linking changes the existing Todoist task instead of adding a '
+            'copy; tap a badge to choose Link to existing or Create new.',
             style: textTheme.bodySmall,
           ),
         ),
@@ -475,6 +476,25 @@ class _ConfirmShellState extends State<ConfirmShell> {
           onClearDue: () => _updatePlan((p) => p.clearTaskDue(i)),
           onEditDue: () => _editDue(i),
         ),
+      if (plan.carry.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('Carry over from your last page', style: textTheme.labelLarge),
+        const SizedBox(height: 2),
+        Text(
+          'Still open in Todoist. Tick to keep one on today\'s page — it '
+          'links to the existing task, nothing is created.',
+          key: const ValueKey('plan-carry-hint'),
+          style: textTheme.labelSmall?.copyWith(color: MemoryHues.inkMuted),
+        ),
+        const SizedBox(height: 6),
+        for (var i = 0; i < plan.carry.length; i++)
+          _PlanCarryTile(
+            key: ValueKey('carry-${plan.carry[i].key}'),
+            item: plan.carry[i],
+            enabled: enabled,
+            onIncluded: (v) => _updatePlan((p) => p.setCarryIncluded(i, v)),
+          ),
+      ],
       if (plan.done.isNotEmpty) ...[
         const SizedBox(height: 8),
         Text('Mark done in Todoist', style: textTheme.labelLarge),
@@ -964,10 +984,10 @@ class _PlanTaskTile extends StatelessWidget {
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    if (showLink)
+                    if (showLink || task.match != null || task.create.forceNew)
                       ActionChip(
                         key: const ValueKey('plan-link'),
-                        label: Text(task.isUpdate ? 'update' : 'new'),
+                        label: Text(_linkLabel(task)),
                         visualDensity: VisualDensity.compact,
                         onPressed: enabled &&
                                 included &&
@@ -1033,6 +1053,24 @@ class _PlanTaskTile extends StatelessWidget {
                   ],
                 ),
               ),
+              if (task.match != null &&
+                  !task.match!.isGone &&
+                  !task.match!.isCompleted &&
+                  !task.useMatch)
+                Padding(
+                  padding: const EdgeInsets.only(left: 12, top: 4),
+                  child: Text(
+                    task.create.forceNew
+                        ? 'Marked + — creates a new task even though '
+                            '"${task.match!.content}" is already in Todoist'
+                        : 'Creates a second task — "${task.match!.content}" '
+                            'is already in Todoist',
+                    key: const ValueKey('plan-target'),
+                    style: textTheme.labelSmall?.copyWith(
+                      color: MemoryHues.inkMuted,
+                    ),
+                  ),
+                ),
               if (_remoteNote(task) case final note?)
                 Padding(
                   padding: const EdgeInsets.only(left: 12, top: 4),
@@ -1063,10 +1101,20 @@ class _PlanTaskTile extends StatelessWidget {
     );
   }
 
+  /// The picker chip: with an existing task to link to it reads
+  /// "Link to existing" / "Create new" and a tap switches; with none, "new"
+  /// (a "+" line says so).
+  static String _linkLabel(PlannedTask task) {
+    final m = task.match;
+    if (m == null) return task.create.forceNew ? 'new +' : 'new';
+    if (m.isGone) return 'Create new';
+    return task.useMatch ? 'Link to existing' : 'Create new';
+  }
+
   /// What Todoist already holds for a matched item.
   static String? _remoteNote(PlannedTask task) {
     final m = task.match;
-    if (m == null) return null;
+    if (m == null || task.isUnusedOffer) return null;
     if (m.isCompleted) {
       return task.included && task.useMatch
           ? 'Already completed in Todoist — sending reopens it'
@@ -1078,6 +1126,50 @@ class _PlanTaskTile extends StatelessWidget {
           : 'No longer in Todoist (tick to create it again)';
     }
     return null;
+  }
+}
+
+class _PlanCarryTile extends StatelessWidget {
+  const _PlanCarryTile({
+    super.key,
+    required this.item,
+    required this.enabled,
+    required this.onIncluded,
+  });
+
+  final PlannedCarry item;
+  final bool enabled;
+  final ValueChanged<bool> onIncluded;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final due = item.match.due;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 6),
+      child: CheckboxListTile(
+        key: const ValueKey('plan-carry-include'),
+        value: item.included,
+        onChanged: enabled ? (v) => onIncluded(v ?? false) : null,
+        controlAffinity: ListTileControlAffinity.leading,
+        dense: true,
+        title: Text(
+          item.content,
+          key: const ValueKey('plan-carry-text'),
+          style: textTheme.titleMedium?.copyWith(
+            color: item.included ? MemoryHues.ink : MemoryHues.inkMuted,
+          ),
+        ),
+        subtitle: Text(
+          [
+            'Carry over',
+            if (item.label.isNotEmpty) '#${item.label}',
+            if (due != null && due.isNotEmpty) 'due $due',
+          ].join(' · '),
+          style: textTheme.labelSmall?.copyWith(color: MemoryHues.inkMuted),
+        ),
+      ),
+    );
   }
 }
 

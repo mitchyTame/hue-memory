@@ -312,7 +312,7 @@ class DailyMindmapParser {
     // Ticked off on paper: close the existing task instead of creating it;
     // anything hanging off it stays a task of the section.
     if (ticked) {
-      done?.add(clean);
+      done?.add(TaskText.splitNewMarker(clean).text);
       md.writeln('$indent- [x] $clean');
     } else {
       md.writeln('$indent- $clean');

@@ -768,6 +768,7 @@ class DailyTodoistSync {
           nodeId: item.nodeId,
           due: item.dueKey,
           createdAt: _clock(),
+          seenAt: _clock(),
         ),
       );
     } catch (e) {
@@ -808,6 +809,7 @@ class DailyTodoistSync {
           pageId: pageId,
           pageDay: pageDay,
           due: item.dueKey,
+          seenAt: _clock(),
         ),
       );
     } catch (e) {

@@ -22,6 +22,7 @@ class LedgerEntry {
     this.due,
     this.status = LedgerStatus.open,
     this.completedAt,
+    this.seenAt,
   });
 
   final String todoistId;
@@ -48,6 +49,12 @@ class LedgerEntry {
   final LedgerStatus status;
   final DateTime? completedAt;
 
+  /// Last time a capture created or re-confirmed this task; orders pages
+  /// for carry-over (falls back to [createdAt]).
+  final DateTime? seenAt;
+
+  DateTime get lastSeen => seenAt ?? createdAt;
+
   bool get isOpen => status == LedgerStatus.open;
 
   LedgerEntry copyWith({
@@ -59,6 +66,7 @@ class LedgerEntry {
     String? due,
     LedgerStatus? status,
     DateTime? completedAt,
+    DateTime? seenAt,
   }) {
     return LedgerEntry(
       todoistId: todoistId,
@@ -72,6 +80,7 @@ class LedgerEntry {
       due: due ?? this.due,
       status: status ?? this.status,
       completedAt: completedAt ?? this.completedAt,
+      seenAt: seenAt ?? this.seenAt,
     );
   }
 
@@ -87,6 +96,7 @@ class LedgerEntry {
         'createdAt': createdAt.toIso8601String(),
         'status': status.name,
         if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
+        if (seenAt != null) 'seenAt': seenAt!.toIso8601String(),
       };
 
   factory LedgerEntry.fromJson(Map<String, dynamic> json) {
@@ -105,6 +115,7 @@ class LedgerEntry {
           ? LedgerStatus.completed
           : LedgerStatus.open,
       completedAt: DateTime.tryParse('${json['completedAt'] ?? ''}'),
+      seenAt: DateTime.tryParse('${json['seenAt'] ?? ''}'),
     );
   }
 }

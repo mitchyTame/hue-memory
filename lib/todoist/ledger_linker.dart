@@ -50,11 +50,13 @@ class LedgerLinker {
     ];
     final doneMatches = _linkDone(plan, entries, samePage);
     if (eligible.isEmpty || candidates.isEmpty) {
-      return plan.withLinks(
-        matches: const {},
-        doneMatches: doneMatches,
-        rememberedCount: open.length,
-      );
+      return plan
+          .withLinks(
+            matches: const {},
+            doneMatches: doneMatches,
+            rememberedCount: open.length,
+          )
+          .withCarry(carryOver(entries, pageId: pageId));
     }
 
     String? chosen;
@@ -90,13 +92,52 @@ class LedgerLinker {
     final rest = [for (final e in open) if (!taken.contains(e.todoistId)) e];
     matches.addAll(_assign(plan, rest, strictThreshold, matches.keys.toSet()));
 
-    return plan.withLinks(
-      matches: matches,
-      doneMatches: doneMatches,
-      linkedPageId: chosen,
-      linkedByPageId: byId,
-      rememberedCount: open.length,
-    );
+    return plan
+        .withLinks(
+          matches: matches,
+          doneMatches: doneMatches,
+          linkedPageId: chosen,
+          linkedByPageId: byId,
+          rememberedCount: open.length,
+        )
+        .withCarry(carryOver(entries, pageId: pageId));
+  }
+
+  /// Open tasks of the most recent earlier page (by when its tasks were last
+  /// seen), unchecked, for the review's "Carry over" list. [pageId] is the
+  /// page being reviewed and is never its own earlier page.
+  static List<PlannedCarry> carryOver(
+    List<LedgerEntry> entries, {
+    String? pageId,
+  }) {
+    final byPage = <String, List<LedgerEntry>>{};
+    for (final e in entries) {
+      final page = e.pageId;
+      if (page == null || page.isEmpty || page == pageId) continue;
+      (byPage[page] ??= []).add(e);
+    }
+    String? last;
+    DateTime? lastAt;
+    for (final page in byPage.entries) {
+      final at = page.value
+          .map((e) => e.lastSeen)
+          .reduce((a, b) => a.isAfter(b) ? a : b);
+      if (lastAt == null || at.isAfter(lastAt)) {
+        last = page.key;
+        lastAt = at;
+      }
+    }
+    if (last == null) return const [];
+    final open = [for (final e in byPage[last]!) if (e.isOpen) e]
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return [
+      for (var i = 0; i < open.length; i++)
+        PlannedCarry(
+          key: 'k$i',
+          label: open[i].label,
+          match: _matchOf(open[i]),
+        ),
+    ];
   }
 
   /// Ticked items → the task each closes: an open entry from this page,
@@ -162,6 +203,7 @@ class LedgerLinker {
     final taken = {
       for (final t in plan.creates)
         if (t.match != null) t.match!.todoistId,
+      for (final c in plan.carry) c.match.todoistId,
     };
     final done = {
       for (var i = 0; i < plan.creates.length; i++)
@@ -224,7 +266,11 @@ class LedgerLinker {
         if (score >= min) pairs.add((index: i, entry: j, score: score));
       }
     }
+    // A "+" line is only offered what the plain lines left over.
+    bool isNew(int i) => plan.creates[i].create.forceNew;
     pairs.sort((a, b) {
+      final byKind = (isNew(a.index) ? 1 : 0) - (isNew(b.index) ? 1 : 0);
+      if (byKind != 0) return byKind;
       final byScore = b.score.compareTo(a.score);
       return byScore != 0 ? byScore : a.index.compareTo(b.index);
     });
