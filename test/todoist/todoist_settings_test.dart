@@ -22,4 +22,38 @@ void main() {
     expect(read.hasToken, isTrue);
     expect(read.apiToken, 'todoist-test-token');
   });
+
+  test('trims token on save and on load (including stored and legacy values)',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final secrets = MemorySecretStore({
+      PrefsTodoistSettingsStore.keyApiToken: '  stored-token\n',
+    });
+    final store = PrefsTodoistSettingsStore(secrets: secrets);
+
+    // Untrimmed value already in secure storage is trimmed on load.
+    final loaded = await store.read();
+    expect(loaded.apiToken, 'stored-token');
+
+    // Whitespace / newline on save is trimmed before writing.
+    await store.write(const TodoistSettings(apiToken: '\n  fresh-token \r\n'));
+    expect(
+      await secrets.read(PrefsTodoistSettingsStore.keyApiToken),
+      'fresh-token',
+    );
+    expect((await store.read()).apiToken, 'fresh-token');
+
+    // Legacy SharedPreferences migration also trims before migrating.
+    SharedPreferences.setMockInitialValues({
+      PrefsTodoistSettingsStore.keyApiToken: '  legacy-token\n',
+    });
+    final legacySecrets = MemorySecretStore();
+    final legacyStore = PrefsTodoistSettingsStore(secrets: legacySecrets);
+    final migrated = await legacyStore.read();
+    expect(migrated.apiToken, 'legacy-token');
+    expect(
+      await legacySecrets.read(PrefsTodoistSettingsStore.keyApiToken),
+      'legacy-token',
+    );
+  });
 }

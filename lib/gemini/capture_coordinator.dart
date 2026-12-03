@@ -301,6 +301,7 @@ class CaptureCoordinator {
         final from = '${m['fromNode'] ?? ''}'.trim();
         final to = '${m['toNode'] ?? ''}'.trim();
         if (from.isEmpty || to.isEmpty) continue;
+        final rawLabel = m['label']?.toString().trim();
         edges.add(
           CanvasEdge(
             id: '${m['id'] ?? 'e${i + 1}'}',
@@ -309,6 +310,7 @@ class CaptureCoordinator {
             fromSide: m['fromSide']?.toString(),
             toSide: m['toSide']?.toString(),
             toEnd: '${m['toEnd'] ?? 'arrow'}',
+            label: rawLabel == null || rawLabel.isEmpty ? null : rawLabel,
           ),
         );
       }

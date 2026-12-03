@@ -44,17 +44,17 @@ class PrefsTodoistSettingsStore implements TodoistSettingsStore {
   @override
   Future<TodoistSettings> read() async {
     final prefs = await _ensure();
-    var stored = await _secrets.read(keyApiToken) ?? '';
+    var stored = (await _secrets.read(keyApiToken) ?? '').trim();
     if (stored.isEmpty) {
-      final legacy = prefs.getString(keyApiToken) ?? '';
+      final legacy = (prefs.getString(keyApiToken) ?? '').trim();
       if (legacy.isNotEmpty) {
         await _secrets.write(keyApiToken, legacy);
         await prefs.remove(keyApiToken);
         stored = legacy;
       }
     }
-    final token =
-        envApiToken.trim().isNotEmpty ? envApiToken.trim() : stored;
+    final env = envApiToken.trim();
+    final token = env.isNotEmpty ? env : stored;
     return TodoistSettings(apiToken: token);
   }
 
@@ -72,15 +72,17 @@ class PrefsTodoistSettingsStore implements TodoistSettingsStore {
 }
 
 class MemoryTodoistSettingsStore implements TodoistSettingsStore {
-  MemoryTodoistSettingsStore([this.value = const TodoistSettings()]);
+  MemoryTodoistSettingsStore([TodoistSettings value = const TodoistSettings()])
+      : value = TodoistSettings(apiToken: value.apiToken.trim());
 
   TodoistSettings value;
 
   @override
-  Future<TodoistSettings> read() async => value;
+  Future<TodoistSettings> read() async =>
+      TodoistSettings(apiToken: value.apiToken.trim());
 
   @override
   Future<void> write(TodoistSettings settings) async {
-    value = settings;
+    value = TodoistSettings(apiToken: settings.apiToken.trim());
   }
 }
