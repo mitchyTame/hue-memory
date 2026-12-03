@@ -85,6 +85,7 @@ void main() {
     final walk = result.sync.creates.firstWhere((c) => c.content == 'Deshan walk');
     expect(walk.dueDate, DateTime(2026, 11, 22, 7, 30));
     expect(walk.dueHasTime, isTrue);
+    expect(walk.dueString, '22 Nov 2026 at 07:30');
     expect(
       result.sync.creates.where((c) => c.content != 'Deshan walk').every((c) => !c.hasDue),
       isTrue,
@@ -92,7 +93,7 @@ void main() {
     expect(result.sync.done, isEmpty); // Done branch has no leaves
     expect(result.sync.creates.where((c) => c.label == 'high').first.priority, 4);
     expect(result.hasWork, isTrue);
-    expect(result.structuredMarkdown, contains('**Important:**'));
+    expect(result.structuredMarkdown, contains('**High:**'));
     expect(result.structuredMarkdown, contains('- portable blender'));
   });
 
@@ -243,6 +244,7 @@ void main() {
         'shanolin',
         'errands',
         'thabo',
+        'notes',
       ]);
       expect(
         result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
@@ -253,6 +255,7 @@ void main() {
           'shanolin:License Management',
           'errands:Post office',
           'errands:Pharmacy',
+          'notes:Long journal line',
         ],
       );
       expect(result.sync.creates.every((c) => c.parentNodeId == null), isTrue);
@@ -263,10 +266,6 @@ void main() {
       expect(
         result.sync.creates.skip(1).every((c) => !c.hasDue),
         isTrue,
-      );
-      expect(
-        result.sync.creates.any((c) => c.content.contains('journal')),
-        isFalse,
       );
     });
 
@@ -763,6 +762,44 @@ void main() {
         result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
         ['calendar:Dentist'],
       );
+    });
+
+    test('no aliases: Important, Notes, Event are their own labels', () {
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'a': 'Important',
+          'a1': 'Call dentist',
+          'b': 'Notes',
+          'b1': 'Journal line',
+          'c': 'Event',
+          'c1': 'Braai',
+          'd': 'Med',
+          'd1': 'Refill',
+        }),
+        edges: links([
+          ('hub', 'a'),
+          ('a', 'a1'),
+          ('hub', 'b'),
+          ('b', 'b1'),
+          ('hub', 'c'),
+          ('c', 'c1'),
+          ('hub', 'd'),
+          ('d', 'd1'),
+        ]),
+        referenceDate: DateTime(2026, 12, 3),
+      );
+      expect(result.sync.sectionLabels, ['important', 'notes', 'event', 'med']);
+      expect(
+        result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+        [
+          'important:Call dentist',
+          'notes:Journal line',
+          'event:Braai',
+          'med:Refill',
+        ],
+      );
+      expect(result.sync.creates.every((c) => c.priority == null), isTrue);
     });
 
     test('done branch is still the close-list when reached via an icon', () {

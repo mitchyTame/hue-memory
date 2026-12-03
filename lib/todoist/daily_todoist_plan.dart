@@ -204,15 +204,18 @@ class DailyTodoistPlan {
     this.liveChecked = false,
     this.remoteChecked = false,
     this.pageDate,
+    this.pageDateIsHub = false,
     this.carry = const [],
   });
 
   factory DailyTodoistPlan.fromParse(
     DailyTodoistParseResult parsed, {
     DateTime? pageDate,
+    bool pageDateIsHub = false,
   }) {
     return DailyTodoistPlan(
       pageDate: pageDate,
+      pageDateIsHub: pageDateIsHub,
       creates: [
         for (var i = 0; i < parsed.creates.length; i++)
           PlannedTask(key: 'c$i', create: parsed.creates[i]),
@@ -253,6 +256,10 @@ class DailyTodoistPlan {
   /// The day the page is for (hub date, else the capture day): what
   /// relative words in an edited due ("tomorrow") resolve against.
   final DateTime? pageDate;
+
+  /// [pageDate] was written on the page (a hub date), so a due sent to
+  /// Todoist states it instead of leaving relative words to "today".
+  final bool pageDateIsHub;
 
   /// [pageDate] as `YYYY-MM-DD` (ledger key).
   String? get pageDay => DailyTodoistCreate.dueKeyOf(pageDate, hasTime: false);
@@ -521,6 +528,7 @@ class DailyTodoistPlan {
       liveChecked: liveChecked ?? this.liveChecked,
       remoteChecked: remoteChecked,
       pageDate: pageDate,
+      pageDateIsHub: pageDateIsHub,
     )._withoutTakenCarry();
   }
 
@@ -602,6 +610,7 @@ class DailyTodoistPlan {
       liveChecked: liveChecked,
       remoteChecked: true,
       pageDate: pageDate,
+      pageDateIsHub: pageDateIsHub,
     );
   }
 
@@ -659,6 +668,7 @@ class DailyTodoistPlan {
       liveChecked: liveChecked,
       remoteChecked: remoteChecked,
       pageDate: pageDate,
+      pageDateIsHub: pageDateIsHub,
     );
   }
 }
@@ -694,6 +704,7 @@ class DailyTodoistPlanner {
         return DailyTodoistPlan.fromParse(
           mind.sync,
           pageDate: mind.hubDate ?? today,
+          pageDateIsHub: mind.hubDate != null,
         );
       }
     }

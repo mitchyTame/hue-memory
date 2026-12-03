@@ -1,23 +1,38 @@
 /// A due date read from a task line on paper.
 ///
-/// Either resolved here to an absolute value ([date], with or without a
-/// time), or — for recurrence and anything this parser cannot pin down —
-/// handed to Todoist as [dueString] so its own English parser reads it.
+/// What is sent is always [dueString] (Todoist `due_string`, `due_lang: en`),
+/// so Todoist's own English parser reads it. [date] / [hasTime] are only this
+/// app's reading of the same phrase, used to show the resulting day in the
+/// review and to compare against what a task already has.
+///
+/// When the page has a hub date ([DuePhrase.extract] `anchored`), Todoist has
+/// no way to be told "as of that day", so [dueString] states the page date
+/// outright: `6 Dec 2026 at 07:30`, or `every 1st starting 3 Dec 2026`.
 class TaskDue {
   const TaskDue._({
     required this.phrase,
+    required this.dueString,
     this.date,
     this.hasTime = false,
-    this.dueString,
   });
 
-  factory TaskDue.at(String phrase, DateTime date, {required bool hasTime}) {
-    return TaskDue._(phrase: phrase, date: date, hasTime: hasTime);
+  factory TaskDue.at(
+    String phrase,
+    DateTime date, {
+    required bool hasTime,
+    String? sendAs,
+  }) {
+    return TaskDue._(
+      phrase: phrase,
+      date: date,
+      hasTime: hasTime,
+      dueString: sendAs ?? phrase,
+    );
   }
 
-  factory TaskDue.todoist(String phrase) {
+  factory TaskDue.todoist(String phrase, {String? sendAs}) {
     final s = DuePhrase.cleanPhrase(phrase);
-    return TaskDue._(phrase: s, dueString: s);
+    return TaskDue._(phrase: s, dueString: sendAs ?? s);
   }
 
   /// The date words as written (without `@` / `|`), for display and editing.
@@ -25,8 +40,8 @@ class TaskDue {
   final DateTime? date;
   final bool hasTime;
 
-  /// Sent as Todoist `due_string` (`due_lang: en`) when not resolved here.
-  final String? dueString;
+  /// Exactly what is sent as Todoist `due_string` (no `@` / `|`).
+  final String dueString;
 
   bool get isResolved => date != null;
 }
@@ -98,6 +113,7 @@ class DuePhrase {
   static ({String content, TaskDue due})? extract(
     String text, {
     required DateTime pageDate,
+    bool anchored = false,
   }) {
     var body = text.trim();
     if (body.isEmpty) return null;
@@ -130,7 +146,12 @@ class DuePhrase {
 
     final phraseTokens = [...lead, if (tail != null) ..._tokens(tail)];
     if (phraseTokens.isEmpty) return null;
-    final due = _parseTokens(phraseTokens, pageDate, afterMarker: true);
+    final due = _parseTokens(
+      phraseTokens,
+      pageDate,
+      afterMarker: true,
+      anchored: anchored,
+    );
     if (due == null) return null;
 
     var content = words.sublist(0, words.length - lead.length).map((t) => t.raw).join(' ');
@@ -150,11 +171,32 @@ class DuePhrase {
 
   /// Read a phrase typed in the review checklist. Unknown phrases still go
   /// to Todoist as written (shown as "Todoist will read: …").
-  static TaskDue? parsePhrase(String phrase, {required DateTime pageDate}) {
+  static TaskDue? parsePhrase(
+    String phrase, {
+    required DateTime pageDate,
+    bool anchored = false,
+  }) {
     final clean = cleanPhrase(phrase);
     if (clean.isEmpty) return null;
-    return _parseTokens(_tokens(clean), pageDate, afterMarker: true) ??
+    return _parseTokens(
+          _tokens(clean),
+          pageDate,
+          afterMarker: true,
+          anchored: anchored,
+        ) ??
         TaskDue.todoist(clean);
+  }
+
+  /// `3 Dec 2026` — a day Todoist reads the same way whatever today is.
+  static String statedDay(DateTime d) =>
+      '${d.day} ${_monthNames[d.month - 1]} ${d.year}';
+
+  /// `3 Dec 2026` or `3 Dec 2026 at 16:50`.
+  static String statedMoment(DateTime d, {required bool hasTime}) {
+    final day = statedDay(d);
+    if (!hasTime) return day;
+    return '$day at ${d.hour.toString().padLeft(2, '0')}:'
+        '${d.minute.toString().padLeft(2, '0')}';
   }
 
   static List<_Tok> _tokens(String s) => [
@@ -167,6 +209,7 @@ class DuePhrase {
     List<_Tok> tokens,
     DateTime pageDate, {
     required bool afterMarker,
+    bool anchored = false,
   }) {
     final toks = [
       for (final t in tokens)
@@ -184,7 +227,13 @@ class DuePhrase {
         if (isTime && (k == 0 || words[k - 1] != 'at')) out.add('at');
         out.add(toks[k].raw);
       }
-      return TaskDue.todoist(out.join(' '));
+      final joined = out.join(' ');
+      return TaskDue.todoist(
+        joined,
+        sendAs: anchored
+            ? '$joined starting ${statedDay(DateTime(pageDate.year, pageDate.month, pageDate.day))}'
+            : null,
+      );
     }
 
     final day = DateTime(pageDate.year, pageDate.month, pageDate.day);
@@ -215,11 +264,14 @@ class DuePhrase {
     }
     if (date == null && time == null) return null;
     final base = date ?? day;
-    if (time == null) return TaskDue.at(phrase, base, hasTime: false);
+    final resolved = time == null
+        ? base
+        : DateTime(base.year, base.month, base.day, time.h, time.m);
     return TaskDue.at(
       phrase,
-      DateTime(base.year, base.month, base.day, time.h, time.m),
-      hasTime: true,
+      resolved,
+      hasTime: time != null,
+      sendAs: anchored ? statedMoment(resolved, hasTime: time != null) : null,
     );
   }
 
@@ -399,7 +451,7 @@ class DuePhrase {
   /// `Todoist will read: every 1st`.
   static String describe(TaskDue due) {
     final d = due.date;
-    if (d == null) return 'Todoist will read: ${due.dueString ?? due.phrase}';
+    if (d == null) return 'Todoist will read: ${due.dueString}';
     final day = '${_dayNames[d.weekday - 1]} ${d.day} ${_monthNames[d.month - 1]}';
     if (!due.hasTime) return day;
     return '$day ${d.hour.toString().padLeft(2, '0')}:'

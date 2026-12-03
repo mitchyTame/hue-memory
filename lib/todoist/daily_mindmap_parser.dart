@@ -175,6 +175,7 @@ class DailyMindmapParser {
             priority: priority,
             nodeId: '$branchId#${i + 1}',
             pageDate: pageDate,
+            pageDateIsHub: hubDate != null,
           ),
         );
       }
@@ -238,7 +239,7 @@ class DailyMindmapParser {
       final priority =
           action.priority ?? DailyTodoistParser.priorityForLabel(label);
       if (md.isNotEmpty) md.writeln();
-      md.writeln('**${_displayHeading(label, edgeLabel)}:**');
+      md.writeln('**${edgeLabel.trim()}:**');
 
       if (targetIsIcon) {
         for (final taskId in targetKids) {
@@ -322,7 +323,7 @@ class DailyMindmapParser {
       final priority =
           action.priority ?? DailyTodoistParser.priorityForLabel(label);
       if (md.isNotEmpty) md.writeln();
-      md.writeln('**${_displayHeading(label, split.heading)}:**');
+      md.writeln('**${split.heading.trim()}:**');
 
       emitInlineItems(
         branchId: branchId,
@@ -420,6 +421,7 @@ class DailyMindmapParser {
             nodeId: nodeId,
             parentNodeId: parentTaskNodeId,
             pageDate: pageDate,
+            pageDateIsHub: hubDate != null,
           ),
         );
         createIndex[nodeId] = creates.length - 1;
@@ -746,22 +748,5 @@ class DailyMindmapParser {
       }
     }
     return seen;
-  }
-
-  static String _displayHeading(String normalizedLabel, String raw) {
-    switch (normalizedLabel) {
-      case 'high':
-        return 'Important';
-      case 'medium':
-        return 'Medium';
-      case 'low':
-        return 'Low';
-      case 'events':
-        return 'Events';
-      case 'reminders':
-        return 'Reminders';
-      default:
-        return raw.trim();
-    }
   }
 }

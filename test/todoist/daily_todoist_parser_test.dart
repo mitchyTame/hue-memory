@@ -46,7 +46,7 @@ done:
       expect(result.creates.any((c) => c.content == '☉'), isFalse);
     });
 
-    test('aliases Important → high and ignores plain checkboxes outside sections', () {
+    test('Important is its own label (no alias) and plain checkboxes outside sections are ignored', () {
       const sample = '''
 ☐ Orphan checkbox ignored
 Important:
@@ -57,7 +57,8 @@ Important:
 
       final result = parser.parse(sample);
       expect(result.creates, hasLength(3));
-      expect(result.creates.every((c) => c.label == 'high'), isTrue);
+      expect(result.creates.every((c) => c.label == 'important'), isTrue);
+      expect(result.creates.every((c) => c.priority == null), isTrue);
       expect(
         result.creates.map((c) => c.content).toList(),
         ['Seeing shanolin', 'License Management', 'Audit logs'],
@@ -109,8 +110,8 @@ Log:
       expect(
         result.creates.map((c) => '${c.label}:${c.content}').toList(),
         [
-          'high:Seeing shanolin',
-          'high:License Management',
+          'important:Seeing shanolin',
+          'important:License Management',
           'errands:Pick up dry cleaning',
           'custom project:Ship dynamic labels',
           'shopping:Milk',
