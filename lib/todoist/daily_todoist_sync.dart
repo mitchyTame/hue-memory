@@ -488,7 +488,7 @@ class DailyTodoistSync {
             );
             continue;
           }
-          final reason = describeError(e);
+          final reason = _reasonWithDue(e, planned);
           failed.add(failure(reason));
           if (_isFatal(e)) abortReason = reason;
         }
@@ -528,7 +528,7 @@ class DailyTodoistSync {
         created++;
         await _ledgerAdd(task.id, item, pageId, pageDay, warnings);
       } catch (e) {
-        final reason = describeError(e);
+        final reason = _reasonWithDue(e, item);
         failed.add(FailedTodoistItem.forCreate(item, reason));
         if (_isFatal(e)) abortReason = reason;
       }
@@ -595,6 +595,22 @@ class DailyTodoistSync {
       todoistIdByNode: todoistIdByNode,
       warnings: warnings,
     );
+  }
+
+  /// A 400 on a task that carries a due is most likely Todoist not reading
+  /// the date: say which words, so the user can correct them. Never retried
+  /// with a guessed date.
+  String _reasonWithDue(Object e, DailyTodoistCreate c) {
+    final reason = describeError(e);
+    final due = c.dueString;
+    if (due != null &&
+        due.isNotEmpty &&
+        e is TodoistApiException &&
+        e.statusCode == 400) {
+      return 'Todoist did not accept the date "$due" — edit or remove it. '
+          '($reason)';
+    }
+    return reason;
   }
 
   /// Close each done line. A line the review linked to a task closes that

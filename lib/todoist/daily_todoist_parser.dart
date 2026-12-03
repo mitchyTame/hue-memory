@@ -38,16 +38,18 @@ class DailyTodoistCreate {
   /// Mindmap parent **task** node id → Todoist `parent_id` subtask.
   final String? parentNodeId;
 
-  /// Due date, only when the page wrote one for this task (relative words
-  /// and a bare time resolve against the page date). No date on paper → no
-  /// due date.
+  /// This app's reading of the due (relative words and a bare time against
+  /// the page date), used to show the day in the review and to compare with
+  /// what a task already has. Sent only when there is no [dueString] (a due
+  /// carried over from an earlier capture is already an absolute day).
   final DateTime? dueDate;
 
-  /// [dueDate] carries a time of day (Todoist `due_datetime`).
+  /// [dueDate] carries a time of day.
   final bool dueHasTime;
 
-  /// Sent as Todoist `due_string` when the phrase is left to Todoist to read
-  /// (recurrence such as `every 1st`). Mutually exclusive with [dueDate].
+  /// What is sent as Todoist `due_string` (`due_lang: en`), so Todoist reads
+  /// the date words itself. With a page date it states that date outright.
+  /// Null when the page wrote no date.
   final String? dueString;
 
   /// The date words as written on paper (without `@` / `|`).
@@ -59,21 +61,23 @@ class DailyTodoistCreate {
 
   bool get hasDue => dueDate != null || dueString != null;
 
-  /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` (local) or the Todoist due string, for
-  /// comparing captures.
+  /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` (local), or the date words as written
+  /// (recurrence), for comparing captures.
   String? get dueKey =>
-      dueString ?? dueKeyOf(dueDate, hasTime: dueHasTime);
+      dueKeyOf(dueDate, hasTime: dueHasTime) ?? duePhrase ?? dueString;
 
-  /// What the review checklist shows for this due, or null.
+  /// What the review checklist shows for this due, or null: the day it
+  /// resolves to, or `Todoist will read: <exact string sent>`.
   String? get dueLabel {
-    if (dueString != null) {
-      return DuePhrase.describe(TaskDue.todoist(dueString!));
-    }
     final d = dueDate;
-    if (d == null) return null;
-    return DuePhrase.describe(
-      TaskDue.at(duePhrase ?? '', d, hasTime: dueHasTime),
-    );
+    if (d != null) {
+      return DuePhrase.describe(
+        TaskDue.at(duePhrase ?? '', d, hasTime: dueHasTime),
+      );
+    }
+    final s = dueString;
+    if (s == null) return null;
+    return 'Todoist will read: $s';
   }
 
   /// This create with [due] (or no due when null).
@@ -88,7 +92,7 @@ class DailyTodoistCreate {
       parentNodeId: parentNodeId,
       dueDate: due.date,
       dueHasTime: due.date != null && due.hasTime,
-      dueString: due.date == null ? due.dueString : null,
+      dueString: due.dueString,
       duePhrase: due.phrase,
       forceNew: forceNew,
       extraParentNodeIds: extraParentNodeIds,
@@ -223,70 +227,22 @@ class DailySectionAction {
 
 /// Maps daily markdown sections → Todoist labels / done list.
 ///
-/// Any heading becomes a Todoist label (created on demand). Known aliases
-/// (`Important` → `high`, etc.) keep priority mapping. Journal noise
-/// (`Notes` / `Log`) and empty lines are skipped — not unknown headings.
+/// Any heading becomes a Todoist label (created on demand) named after its own
+/// text, normalised only for case and icons. The one name-based behaviour is
+/// the `done` branch, whose items are closed instead of created; priority is
+/// set only when the text is exactly `high`, `medium` or `low`.
 class DailyTodoistParser {
   const DailyTodoistParser();
+
+  static const Set<String> _journalHeadings = {'notes', 'note', 'log', 'logs'};
 
   /// Classify a raw section heading for sync (markdown or mindmap branch).
   static DailySectionAction classifySection(String rawLabel) {
     final key = normalizeSectionKey(rawLabel);
-    switch (key) {
-      case 'done':
-      case 'completed':
-      case 'complete':
-        return const DailySectionAction.done();
-      case 'logs':
-      case 'log':
-      case 'notes':
-      case 'note':
-        return const DailySectionAction.skip();
-      case 'high':
-      case 'important':
-      case 'priority':
-        return const DailySectionAction.create('high', priority: 4);
-      case 'medium':
-      case 'med':
-        return const DailySectionAction.create('medium', priority: 3);
-      case 'low':
-        return const DailySectionAction.create('low', priority: 2);
-      case 'events':
-      case 'event':
-        return const DailySectionAction.create('events');
-      case 'reminders':
-      case 'reminder':
-        return const DailySectionAction.create('reminders');
-      default:
-        if (key.isEmpty) return const DailySectionAction.skip();
-        return DailySectionAction.create(key);
-    }
+    if (key.isEmpty) return const DailySectionAction.skip();
+    if (key == 'done') return const DailySectionAction.done();
+    return DailySectionAction.create(key, priority: priorityForLabel(key));
   }
-
-  static const Set<String> _knownSectionKeys = {
-    'done',
-    'completed',
-    'complete',
-    'logs',
-    'log',
-    'notes',
-    'note',
-    'high',
-    'important',
-    'priority',
-    'medium',
-    'med',
-    'low',
-    'events',
-    'event',
-    'reminders',
-    'reminder',
-  };
-
-  /// True when [rawLabel] matches one of the built-in section keywords
-  /// (priority, events, reminders, done, notes/logs).
-  static bool isKnownSectionHeading(String rawLabel) =>
-      _knownSectionKeys.contains(normalizeSectionKey(rawLabel));
 
   /// Optional Todoist priority for a create label (4 = urgent).
   static int? priorityForLabel(String label) {
@@ -343,7 +299,8 @@ class DailyTodoistParser {
   /// A task line under a create section. A date phrase (`tomorrow @ 4pm`,
   /// `| 16:50`, `every 1st`) becomes the due and is removed from the text;
   /// relative words resolve against [pageDate] (today when the page has no
-  /// date). With no date written there is no due date at all.
+  /// date). [pageDateIsHub]: that date was written on the page, so the due
+  /// sent to Todoist states it. With no date written there is no due at all.
   static DailyTodoistCreate taskFromText({
     required String text,
     required String label,
@@ -351,11 +308,13 @@ class DailyTodoistParser {
     String? nodeId,
     String? parentNodeId,
     DateTime? pageDate,
+    bool pageDateIsHub = false,
   }) {
     final marked = TaskText.splitNewMarker(text);
     final found = DuePhrase.extract(
       marked.text,
       pageDate: pageDate ?? DateTime.now(),
+      anchored: pageDateIsHub && pageDate != null,
     );
     return DailyTodoistCreate(
       content: found?.content ?? marked.text,
@@ -385,7 +344,11 @@ class DailyTodoistParser {
 
       final section = _sectionName(line);
       if (section != null) {
-        final action = classifySection(section);
+        // Page text (not a drawn mindmap) has no branch structure to tell a
+        // journal block from a list, so its prose headings stay out of Todoist.
+        final action = _journalHeadings.contains(normalizeSectionKey(section))
+            ? const DailySectionAction.skip()
+            : classifySection(section);
         active = action;
         final label = action.label;
         if (action.isCreate &&

@@ -348,11 +348,15 @@ class _ConfirmShellState extends State<ConfirmShell> {
     final result = await showDialog<String>(
       context: context,
       builder: (context) =>
-          _DueDialog(initial: create.dueString ?? create.duePhrase ?? ''),
+          _DueDialog(initial: create.duePhrase ?? create.dueString ?? ''),
     );
     if (result == null || !mounted) return;
     final pageDate = _plan?.pageDate ?? DateTime.now();
-    final due = DuePhrase.parsePhrase(result, pageDate: pageDate);
+    final due = DuePhrase.parsePhrase(
+      result,
+      pageDate: pageDate,
+      anchored: _plan?.pageDateIsHub ?? false,
+    );
     _updatePlan((p) => p.setTaskDue(index, due));
   }
 
@@ -921,7 +925,7 @@ class _PlanTaskTile extends StatelessWidget {
   static String? dueLabel(DailyTodoistCreate c) {
     final label = c.dueLabel;
     if (label == null) return null;
-    return c.dueString != null ? label : 'due $label';
+    return c.dueDate != null ? 'due $label' : label;
   }
 
   @override

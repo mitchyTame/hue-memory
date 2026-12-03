@@ -79,11 +79,11 @@ Weekend Plans:
 ''');
 
     expect(result.createdCount, 3);
-    expect(client.ensuredLabels.toSet(), containsAll(['high', 'weekend plans', 'errands']));
+    expect(client.ensuredLabels.toSet(), containsAll(['important', 'weekend plans', 'errands']));
     expect(
       client.created.map((t) => '${t.labels.single}:${t.content}').toList(),
       [
-        'high:Call dentist',
+        'important:Call dentist',
         'weekend plans:Hike',
         'errands:Milk',
       ],
