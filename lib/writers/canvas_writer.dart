@@ -53,6 +53,7 @@ class CanvasEdge {
     this.toEnd = 'arrow',
     this.fromSide,
     this.toSide,
+    this.label,
   });
 
   final String id;
@@ -64,6 +65,9 @@ class CanvasEdge {
   final String? fromSide;
   final String? toSide;
 
+  /// Optional JSON Canvas 1.0 edge label (e.g. a group name on an arrow).
+  final String? label;
+
   Map<String, Object?> toJson() {
     final map = <String, Object?>{
       'id': id,
@@ -73,6 +77,10 @@ class CanvasEdge {
     };
     if (fromSide != null) map['fromSide'] = fromSide;
     if (toSide != null) map['toSide'] = toSide;
+    final trimmedLabel = label?.trim();
+    if (trimmedLabel != null && trimmedLabel.isNotEmpty) {
+      map['label'] = trimmedLabel;
+    }
     return map;
   }
 }

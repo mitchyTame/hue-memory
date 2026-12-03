@@ -249,4 +249,24 @@ void main() {
     );
     expect(doc.edges.first.fromSide, 'right');
   });
+
+  test('preserves optional JSON Canvas edge label and omits when absent', () {
+    final draft = parser.parse(
+      jsonEncode({
+        'nodes': [
+          {'id': 'a', 'type': 'text', 'text': 'Hub'},
+          {'id': 'b', 'type': 'text', 'text': 'Group'},
+          {'id': 'c', 'type': 'text', 'text': 'Other'},
+        ],
+        'edges': [
+          {'id': 'e1', 'fromNode': 'a', 'toNode': 'b', 'label': 'High'},
+          {'id': 'e2', 'fromNode': 'a', 'toNode': 'c'},
+        ],
+      }),
+    );
+    expect(draft.edges[0].label, 'High');
+    expect(draft.edges[0].toJson()['label'], 'High');
+    expect(draft.edges[1].label, isNull);
+    expect(draft.edges[1].toJson().containsKey('label'), isFalse);
+  });
 }

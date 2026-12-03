@@ -296,7 +296,7 @@ class TodoistClient {
 
   static String _errorMessage(int status, String body) {
     if (status == 401 || status == 403) {
-      return 'Todoist token rejected ($status)';
+      return 'Todoist rejected your token. Re-enter it in Settings';
     }
     if (status == 410) {
       return 'Todoist API endpoint retired (410). Update the app.';

@@ -423,4 +423,200 @@ void main() {
       expect(result.sync.creates, hasLength(24));
     });
   });
+
+  group('icon-only nodes and edge labels (3 Dec mindmap)', () {
+    test('3 Dec diagram: edge label High, calendar/pill/person icons, Events, Reminders',
+        () {
+      // Exact 3 Dec page layout:
+      // - Hub date "03 Dec '26" connected to a calendar/table icon
+      // - Arrow labelled "High" from calendar icon up to a pill (task-list icon)
+      //   with 3 tasks: Permission email update, Audit Logs, Clover Adrian review
+      // - Arrow from calendar icon to "Events" -> pair of person icons ->
+      //   "Michael parents arriving @ 18:30"
+      // - Down arrow from "03 Dec '26" to clock icon labelled "Reminders" with
+      //   3 tasks: prostate test, car service, Add Ross b-day 11 April
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'cal': '📅',
+          'pill': '📋',
+          't1': 'Permission email update',
+          't2': 'Audit Logs',
+          't3': 'Clover Adrian review',
+          'events': 'Events',
+          'people': '👥',
+          't4': 'Michael parents arriving @ 18:30',
+          'reminders': '⏰ Reminders',
+          't5': 'prostate test',
+          't6': 'car service',
+          't7': 'Add Ross b-day 11 April',
+        }),
+        edges: const [
+          CanvasEdge(id: 'e1', fromNode: 'hub', toNode: 'cal'),
+          CanvasEdge(id: 'e2', fromNode: 'cal', toNode: 'pill', label: 'High'),
+          CanvasEdge(id: 'e3', fromNode: 'pill', toNode: 't1'),
+          CanvasEdge(id: 'e4', fromNode: 'pill', toNode: 't2'),
+          CanvasEdge(id: 'e5', fromNode: 'pill', toNode: 't3'),
+          CanvasEdge(id: 'e6', fromNode: 'cal', toNode: 'events'),
+          CanvasEdge(id: 'e7', fromNode: 'events', toNode: 'people'),
+          CanvasEdge(id: 'e8', fromNode: 'people', toNode: 't4'),
+          CanvasEdge(id: 'e9', fromNode: 'hub', toNode: 'reminders'),
+          CanvasEdge(id: 'e10', fromNode: 'reminders', toNode: 't5'),
+          CanvasEdge(id: 'e11', fromNode: 'reminders', toNode: 't6'),
+          CanvasEdge(id: 'e12', fromNode: 'reminders', toNode: 't7'),
+        ],
+        referenceDate: DateTime(2026, 12, 3),
+      );
+
+      expect(result.hubDate, DateTime(2026, 12, 3));
+      expect(result.sync.sectionLabels, ['high', 'events', 'reminders']);
+      expect(
+        result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+        [
+          'high:Permission email update',
+          'high:Audit Logs',
+          'high:Clover Adrian review',
+          'events:Michael parents arriving',
+          'reminders:prostate test',
+          'reminders:car service',
+          'reminders:Add Ross b-day',
+        ],
+      );
+      // Group names and icon-only nodes never become tasks.
+      expect(
+        result.sync.creates.map((c) => c.content.toLowerCase()),
+        isNot(anyElement(isIn(['high', 'events', 'reminders', '📅', '📋', '👥']))),
+      );
+      // Every task stays a root task (icons do not demote children to subtasks).
+      expect(result.sync.creates.every((c) => c.parentNodeId == null), isTrue);
+      // Priority mapping still applies for the "high" edge label.
+      final highTasks =
+          result.sync.creates.where((c) => c.label == 'high').toList();
+      expect(highTasks, hasLength(3));
+      expect(highTasks.every((c) => c.priority == 4), isTrue);
+      // "@ 18:30" resolves on the hub day (3 Dec 2026).
+      final michael = result.sync.creates
+          .firstWhere((c) => c.content == 'Michael parents arriving');
+      expect(michael.dueDate, DateTime(2026, 12, 3, 18, 30));
+      expect(michael.dueHasTime, isTrue);
+    });
+
+    test('Gemini JSON with edge label + bracketed icon nodes parses end-to-end',
+        () {
+      const geminiJson = '''
+{"nodes":[
+ {"id":"hub","type":"text","text":"03 Dec '26","x":0,"y":0},
+ {"id":"cal","type":"text","text":"[calendar icon]","x":0,"y":-120},
+ {"id":"pill","type":"text","text":"[task-list icon]","x":0,"y":-260},
+ {"id":"t1","type":"text","text":"Permission email update","x":-220,"y":-360},
+ {"id":"t2","type":"text","text":"Audit Logs","x":0,"y":-380},
+ {"id":"t3","type":"text","text":"Clover Adrian review","x":220,"y":-360},
+ {"id":"ev","type":"text","text":"Events","x":240,"y":-120},
+ {"id":"ppl","type":"text","text":"[person icons]","x":400,"y":-120},
+ {"id":"t4","type":"text","text":"Michael parents arriving @ 18:30","x":580,"y":-120},
+ {"id":"rem","type":"text","text":"Reminders","x":0,"y":140},
+ {"id":"t5","type":"text","text":"prostate test","x":-180,"y":260},
+ {"id":"t6","type":"text","text":"car service","x":0,"y":280},
+ {"id":"t7","type":"text","text":"Add Ross b-day 11 April","x":180,"y":260}
+],
+"edges":[
+ {"id":"e1","fromNode":"cal","toNode":"hub"},
+ {"id":"e2","fromNode":"pill","toNode":"cal","label":"High"},
+ {"id":"e3","fromNode":"pill","toNode":"t1"},
+ {"id":"e4","fromNode":"pill","toNode":"t2"},
+ {"id":"e5","fromNode":"pill","toNode":"t3"},
+ {"id":"e6","fromNode":"cal","toNode":"ev"},
+ {"id":"e7","fromNode":"ev","toNode":"ppl"},
+ {"id":"e8","fromNode":"ppl","toNode":"t4"},
+ {"id":"e9","fromNode":"hub","toNode":"rem"},
+ {"id":"e10","fromNode":"rem","toNode":"t5"},
+ {"id":"e11","fromNode":"rem","toNode":"t6"},
+ {"id":"e12","fromNode":"rem","toNode":"t7"}
+]}''';
+
+      final draft = const ObsidianCanvasFromGemini(
+        maxTextNodes: ObsidianCanvasFromGemini.diagramMaxTextNodes,
+      ).parse(geminiJson);
+      final result = parser.parse(
+        regions: draft.regions,
+        edges: draft.edges,
+        referenceDate: DateTime(2026, 12, 3),
+      );
+
+      expect(result.sync.sectionLabels, ['high', 'events', 'reminders']);
+      expect(result.sync.creates, hasLength(7));
+      expect(
+        result.sync.creates.where((c) => c.label == 'high').every((c) => c.priority == 4),
+        isTrue,
+      );
+      expect(result.sync.creates.every((c) => c.parentNodeId == null), isTrue);
+    });
+
+    test('text container node ("Calendar") wrapping High and Events does not turn them into tasks',
+        () {
+      // Even when Gemini labels the calendar icon with a plain word and turns
+      // the "High" arrow label into its own node before the pill icon.
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'cal': 'Calendar',
+          'high': 'High',
+          'pill': '',
+          't1': 'Permission email update',
+          't2': 'Audit Logs',
+          'events': 'Events',
+          'people': '👥',
+          't4': 'Michael parents arriving @ 18:30',
+        }),
+        edges: const [
+          CanvasEdge(id: 'e1', fromNode: 'hub', toNode: 'cal'),
+          CanvasEdge(id: 'e2', fromNode: 'cal', toNode: 'high'),
+          CanvasEdge(id: 'e3', fromNode: 'high', toNode: 'pill'),
+          CanvasEdge(id: 'e4', fromNode: 'pill', toNode: 't1'),
+          CanvasEdge(id: 'e5', fromNode: 'pill', toNode: 't2'),
+          CanvasEdge(id: 'e6', fromNode: 'cal', toNode: 'events'),
+          CanvasEdge(id: 'e7', fromNode: 'events', toNode: 'people'),
+          CanvasEdge(id: 'e8', fromNode: 'people', toNode: 't4'),
+        ],
+        referenceDate: DateTime(2026, 12, 3),
+      );
+
+      expect(result.sync.sectionLabels, ['high', 'events']);
+      expect(
+        result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+        [
+          'high:Permission email update',
+          'high:Audit Logs',
+          'events:Michael parents arriving',
+        ],
+      );
+      expect(result.sync.creates.every((c) => c.parentNodeId == null), isTrue);
+    });
+
+    test('edge label or icon-reached name with no tasks still becomes a label; heading with items still splits',
+        () {
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'cal': '📅',
+          'emptyPill': '📋',
+          'solo': 'Thabo',
+          'packed': 'Errands\n- Post office\n- Pharmacy',
+        }),
+        edges: const [
+          CanvasEdge(id: 'e1', fromNode: 'hub', toNode: 'cal'),
+          CanvasEdge(id: 'e2', fromNode: 'cal', toNode: 'emptyPill', label: 'High'),
+          CanvasEdge(id: 'e3', fromNode: 'cal', toNode: 'solo'),
+          CanvasEdge(id: 'e4', fromNode: 'cal', toNode: 'packed'),
+        ],
+      );
+
+      expect(result.hasWork, isTrue);
+      expect(result.sync.sectionLabels, ['high', 'thabo', 'errands']);
+      expect(
+        result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+        ['errands:Post office', 'errands:Pharmacy'],
+      );
+    });
+  });
 }

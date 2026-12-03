@@ -280,6 +280,7 @@ class ObsidianCanvasFromGemini {
       final to = '${item['toNode'] ?? item['to'] ?? ''}'.trim();
       if (from.isEmpty || to.isEmpty || from == to) continue;
       if (!ids.contains(from) || !ids.contains(to)) continue;
+      final rawLabel = item['label']?.toString().trim();
       edges.add(
         CanvasEdge(
           id: '${item['id'] ?? 'e${i + 1}'}',
@@ -287,6 +288,7 @@ class ObsidianCanvasFromGemini {
           toNode: to,
           fromSide: item['fromSide']?.toString(),
           toSide: item['toSide']?.toString(),
+          label: rawLabel == null || rawLabel.isEmpty ? null : rawLabel,
         ),
       );
     }

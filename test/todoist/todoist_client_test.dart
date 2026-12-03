@@ -266,4 +266,33 @@ void main() {
     expect(bodies[1].keys.where((k) => k.startsWith('due')), isEmpty);
     expect(bodies[2]['due_datetime'], expected);
   });
+
+  test('401 and 403 surface actionable message and Authorization trims token',
+      () async {
+    String? seenAuth;
+    final mock = MockClient((request) async {
+      seenAuth = request.headers['Authorization'];
+      final status = request.url.path.endsWith('/labels') ? 401 : 403;
+      return http.Response('{"error":"Forbidden"}', status);
+    });
+    final client = TodoistClient(apiToken: '  tok-123 \n', httpClient: mock);
+
+    final verify = await client.verifyConnection();
+    expect(verify.ok, isFalse);
+    expect(verify.message, 'Todoist rejected your token. Re-enter it in Settings');
+    expect(seenAuth, 'Bearer tok-123');
+
+    await expectLater(
+      client.createInboxTask(content: 'Test'),
+      throwsA(
+        isA<TodoistApiException>()
+            .having((e) => e.statusCode, 'statusCode', 403)
+            .having(
+              (e) => e.message,
+              'message',
+              'Todoist rejected your token. Re-enter it in Settings',
+            ),
+      ),
+    );
+  });
 }

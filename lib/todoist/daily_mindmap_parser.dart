@@ -46,11 +46,11 @@ class DailyMindmapParser {
   }) {
     final labels = <String, String>{};
     for (final r in regions) {
-      final t = r.text.trim();
-      if (t.isEmpty) continue;
-      labels[r.id] = t;
+      labels[r.id] = r.text.trim();
     }
-    if (labels.isEmpty) {
+    final hasAnyText = labels.values.any((t) => t.isNotEmpty) ||
+        edges.any((e) => (e.label ?? '').trim().isNotEmpty);
+    if (labels.isEmpty || !hasAnyText) {
       return const DailyMindmapParseResult(sync: DailyTodoistParseResult());
     }
 
@@ -79,6 +79,7 @@ class DailyMindmapParser {
 
     final dates = <String, DateTime>{};
     for (final entry in labels.entries) {
+      if (entry.value.isEmpty) continue;
       final d = DailyNoteDate.tryParseLoose(
         entry.value,
         reference: referenceDate,
@@ -103,7 +104,7 @@ class DailyMindmapParser {
 
     final ring = _ringDistances(hubId, neighbours);
     final children = <String, List<String>>{};
-    final incoming = <String, List<String>>{};
+    final edgeLabels = <(String, String), String>{};
     for (final e in validEdges) {
       final df = ring[e.fromNode];
       final dt = ring[e.toNode];
@@ -124,10 +125,13 @@ class DailyMindmapParser {
         from = e.fromNode;
         to = e.toNode;
       }
+      final edgeLabel = e.label?.trim();
+      if (edgeLabel != null && edgeLabel.isNotEmpty) {
+        edgeLabels.putIfAbsent((from, to), () => edgeLabel);
+      }
       final kids = children.putIfAbsent(from, () => []);
       if (kids.contains(to)) continue;
       kids.add(to);
-      incoming.putIfAbsent(to, () => []).add(from);
     }
 
     final creates = <DailyTodoistCreate>[];
@@ -146,18 +150,155 @@ class DailyMindmapParser {
       );
     }
 
-    for (final branchId in branches) {
-      final branchText = labels[branchId];
-      if (branchText == null || branchText.trim().isEmpty) continue;
-      final split = splitBranchText(branchText);
-      if (split.heading.isEmpty) continue;
+    final visitedHubConnectors = <String>{hubId};
+    final iconTrail = <String>{};
+
+    void emitInlineItems({
+      required String branchId,
+      required List<String> items,
+      required String label,
+      required int? priority,
+    }) {
+      for (var i = 0; i < items.length; i++) {
+        final item = TaskText.withoutMarks(items[i]);
+        if (item.isEmpty) continue;
+        if (TaskText.isTicked(items[i])) {
+          done.add(item);
+          md.writeln('- [x] $item');
+          continue;
+        }
+        md.writeln('- $item');
+        creates.add(
+          DailyTodoistParser.taskFromText(
+            text: item,
+            label: label,
+            priority: priority,
+            nodeId: '$branchId#${i + 1}',
+            pageDate: pageDate,
+          ),
+        );
+      }
+    }
+
+    late void Function({
+      required String? fromNodeId,
+      required String nodeId,
+      required String? parentTaskNodeId,
+      required String sectionLabel,
+      required int? priority,
+      required int depth,
+    }) emitTaskTree;
+
+    late void Function({
+      required String branchId,
+      required ({String heading, List<String> items}) split,
+    }) emitSectionNode;
+
+    void emitEdgeLabelledSection({
+      required String edgeLabel,
+      required String targetNodeId,
+    }) {
+      final action = DailyTodoistParser.classifySection(edgeLabel);
+      if (action.isSkip) return;
+
+      final targetText = labels[targetNodeId] ?? '';
+      final targetIsIcon = isIconOnly(targetText);
+      final targetKids = children[targetNodeId] ?? const <String>[];
+
+      if (action.isDone) {
+        if (targetIsIcon) {
+          if (targetKids.isEmpty) return;
+          if (md.isNotEmpty) md.writeln();
+          md.writeln('**Done:**');
+          for (final leafId in targetKids) {
+            _collectDoneLeaves(
+              id: leafId,
+              children: children,
+              labels: labels,
+              done: done,
+              md: md,
+            );
+          }
+        } else {
+          if (md.isNotEmpty) md.writeln();
+          md.writeln('**Done:**');
+          _collectDoneLeaves(
+            id: targetNodeId,
+            children: children,
+            labels: labels,
+            done: done,
+            md: md,
+          );
+        }
+        return;
+      }
+
+      final label = action.label!;
+      if (!sectionLabels.contains(label)) sectionLabels.add(label);
+      final priority =
+          action.priority ?? DailyTodoistParser.priorityForLabel(label);
+      if (md.isNotEmpty) md.writeln();
+      md.writeln('**${_displayHeading(label, edgeLabel)}:**');
+
+      if (targetIsIcon ||
+          (targetKids.isNotEmpty && _isGenericContainer(targetText))) {
+        for (final taskId in targetKids) {
+          emitTaskTree(
+            fromNodeId: targetNodeId,
+            nodeId: taskId,
+            parentTaskNodeId: null,
+            sectionLabel: label,
+            priority: priority,
+            depth: 0,
+          );
+        }
+        return;
+      }
+
+      final targetSplit = splitBranchText(targetText);
+      if (DailyTodoistParser.normalizeSectionKey(targetSplit.heading) ==
+          label) {
+        emitInlineItems(
+          branchId: targetNodeId,
+          items: targetSplit.items,
+          label: label,
+          priority: priority,
+        );
+        for (final taskId in targetKids) {
+          emitTaskTree(
+            fromNodeId: targetNodeId,
+            nodeId: taskId,
+            parentTaskNodeId: null,
+            sectionLabel: label,
+            priority: priority,
+            depth: 0,
+          );
+        }
+        return;
+      }
+
+      emitTaskTree(
+        fromNodeId: null,
+        nodeId: targetNodeId,
+        parentTaskNodeId: null,
+        sectionLabel: label,
+        priority: priority,
+        depth: 0,
+      );
+    }
+
+    emitSectionNode = ({
+      required String branchId,
+      required ({String heading, List<String> items}) split,
+    }) {
+      if (split.heading.isEmpty) return;
       final action = DailyTodoistParser.classifySection(split.heading);
-      if (action.isSkip) continue;
+      if (action.isSkip) return;
 
       final kids = children[branchId] ?? const <String>[];
 
       if (action.isDone) {
-        if (kids.isEmpty && split.items.isEmpty) continue;
+        if (kids.isEmpty && split.items.isEmpty) return;
         if (md.isNotEmpty) md.writeln();
         md.writeln('**Done:**');
         for (final item in split.items) {
@@ -175,7 +316,7 @@ class DailyMindmapParser {
             md: md,
           );
         }
-        continue;
+        return;
       }
 
       final label = action.label!;
@@ -185,45 +326,167 @@ class DailyMindmapParser {
       if (md.isNotEmpty) md.writeln();
       md.writeln('**${_displayHeading(label, split.heading)}:**');
 
-      for (var i = 0; i < split.items.length; i++) {
-        final item = TaskText.withoutMarks(split.items[i]);
-        if (item.isEmpty) continue;
-        if (TaskText.isTicked(split.items[i])) {
-          done.add(item);
-          md.writeln('- [x] $item');
-          continue;
-        }
-        md.writeln('- $item');
-        creates.add(
-          DailyTodoistParser.taskFromText(
-            text: item,
-            label: label,
-            priority: priority,
-            nodeId: '$branchId#${i + 1}',
-            pageDate: pageDate,
-          ),
-        );
-      }
+      emitInlineItems(
+        branchId: branchId,
+        items: split.items,
+        label: label,
+        priority: priority,
+      );
 
       for (final taskId in kids) {
-        _emitTaskTree(
+        emitTaskTree(
+          fromNodeId: branchId,
           nodeId: taskId,
           parentTaskNodeId: null,
           sectionLabel: label,
           priority: priority,
-          pageDate: pageDate,
-          done: done,
-          labels: labels,
-          children: children,
-          incoming: incoming,
-          creates: creates,
-          emitted: emitted,
-          createIndex: createIndex,
-          md: md,
           depth: 0,
         );
       }
+    };
+
+    emitTaskTree = ({
+      required String? fromNodeId,
+      required String nodeId,
+      required String? parentTaskNodeId,
+      required String sectionLabel,
+      required int? priority,
+      required int depth,
+    }) {
+      if (fromNodeId != null) {
+        final incomingLabel = edgeLabels[(fromNodeId, nodeId)];
+        if (incomingLabel != null && !isIconOnly(incomingLabel)) {
+          emitEdgeLabelledSection(
+            edgeLabel: incomingLabel,
+            targetNodeId: nodeId,
+          );
+          return;
+        }
+      }
+
+      final text = labels[nodeId]?.trim() ?? '';
+      final kids = children[nodeId] ?? const <String>[];
+
+      if (isIconOnly(text)) {
+        if (!iconTrail.add(nodeId)) return;
+        for (final childId in kids) {
+          emitTaskTree(
+            fromNodeId: nodeId,
+            nodeId: childId,
+            parentTaskNodeId: parentTaskNodeId,
+            sectionLabel: sectionLabel,
+            priority: priority,
+            depth: depth,
+          );
+        }
+        iconTrail.remove(nodeId);
+        return;
+      }
+
+      final split = splitBranchText(text);
+      if (split.heading.isNotEmpty &&
+          DailyTodoistParser.isKnownSectionHeading(split.heading) &&
+          (kids.isNotEmpty || split.items.isNotEmpty)) {
+        emitSectionNode(branchId: nodeId, split: split);
+        return;
+      }
+
+      if (emitted.contains(nodeId)) {
+        // Extra link into an already-emitted task (multi-parent mindmap).
+        if (parentTaskNodeId != null) {
+          final idx = createIndex[nodeId];
+          if (idx != null) {
+            final existing = creates[idx];
+            if (existing.parentNodeId != parentTaskNodeId &&
+                !existing.extraParentNodeIds.contains(parentTaskNodeId)) {
+              creates[idx] = existing.copyWith(
+                extraParentNodeIds: [
+                  ...existing.extraParentNodeIds,
+                  parentTaskNodeId,
+                ],
+              );
+            }
+          }
+        }
+        return;
+      }
+
+      emitted.add(nodeId);
+      final indent = '  ' * depth;
+      final clean = TaskText.withoutMarks(text);
+      final ticked = TaskText.isTicked(text) && clean.isNotEmpty;
+      // Ticked off on paper: close the existing task instead of creating it;
+      // anything hanging off it stays a task of the section.
+      if (ticked) {
+        done.add(TaskText.splitNewMarker(clean).text);
+        md.writeln('$indent- [x] $clean');
+      } else {
+        md.writeln('$indent- $clean');
+        creates.add(
+          DailyTodoistParser.taskFromText(
+            text: clean.isEmpty ? text : clean,
+            label: sectionLabel,
+            priority: parentTaskNodeId == null ? priority : null,
+            nodeId: nodeId,
+            parentNodeId: parentTaskNodeId,
+            pageDate: pageDate,
+          ),
+        );
+        createIndex[nodeId] = creates.length - 1;
+      }
+
+      for (final childId in kids) {
+        emitTaskTree(
+          fromNodeId: nodeId,
+          nodeId: childId,
+          parentTaskNodeId: ticked ? parentTaskNodeId : nodeId,
+          sectionLabel: sectionLabel,
+          priority: priority,
+          depth: depth + 1,
+        );
+      }
+    };
+
+    void walkHubChildren(String parentId) {
+      final kids = children[parentId] ?? const <String>[];
+      for (final childId in kids) {
+        final incomingLabel = edgeLabels[(parentId, childId)];
+        if (incomingLabel != null && !isIconOnly(incomingLabel)) {
+          emitEdgeLabelledSection(
+            edgeLabel: incomingLabel,
+            targetNodeId: childId,
+          );
+          continue;
+        }
+        final childText = labels[childId] ?? '';
+        if (isIconOnly(childText)) {
+          if (visitedHubConnectors.add(childId)) {
+            walkHubChildren(childId);
+          }
+          continue;
+        }
+        final split = splitBranchText(childText);
+        if (split.heading.isEmpty) continue;
+        final grandkids = children[childId] ?? const <String>[];
+        if (split.items.isEmpty &&
+            grandkids.isNotEmpty &&
+            _isSubgroupContainer(
+              nodeId: childId,
+              children: children,
+              labels: labels,
+              edgeLabels: edgeLabels,
+              visiting: <String>{},
+            )) {
+          if (visitedHubConnectors.add(childId)) {
+            walkHubChildren(childId);
+          }
+          continue;
+        }
+        emitSectionNode(branchId: childId, split: split);
+      }
     }
+
+    walkHubChildren(hubId);
 
     return DailyMindmapParseResult(
       sync: DailyTodoistParseResult(
@@ -234,6 +497,77 @@ class DailyMindmapParser {
       hubDate: hubDate,
       structuredMarkdown: md.toString().trimRight(),
     );
+  }
+
+  static final RegExp _hasWordChar = RegExp(r'[\p{L}\p{N}]', unicode: true);
+  static final RegExp _bracketedIcon = RegExp(
+    r'^[\[(]\s*(?:'
+    r'[^\])]*\b(?:icons?|symbols?|pill|ellipse|circle|box|sketch|drawing|glyph|badge|bubble)\b[^\])]*'
+    r'|(?:calendar(?:\s*/\s*table)?|table|list|task[\s-]?list|tasks|checklist|clock|alarm|person|persons|people|users?)'
+    r')\s*[\])]$',
+    caseSensitive: false,
+  );
+  static final RegExp _genericContainer = RegExp(
+    r'^(?:tasks?|to-?do(?:s| list)?|task[\s-]?list|checklist|list|items?)$',
+    caseSensitive: false,
+  );
+
+  /// True when a mindmap node holds only a drawn icon / emoji / empty shape
+  /// (or a bracketed icon placeholder such as `[calendar icon]`) rather than
+  /// written words.
+  static bool isIconOnly(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return true;
+    if (_bracketedIcon.hasMatch(t)) return true;
+    final stripped = DailyTodoistParser.normalizeSectionKey(t);
+    return stripped.isEmpty || !_hasWordChar.hasMatch(stripped);
+  }
+
+  static bool _isGenericContainer(String raw) =>
+      _genericContainer.hasMatch(DailyTodoistParser.normalizeSectionKey(raw));
+
+  /// True when every outgoing child of [nodeId] is itself a sub-group (via an
+  /// edge label or a known section heading), so [nodeId] acts purely as a
+  /// connector rather than a section label of its own.
+  static bool _isSubgroupContainer({
+    required String nodeId,
+    required Map<String, List<String>> children,
+    required Map<String, String> labels,
+    required Map<(String, String), String> edgeLabels,
+    required Set<String> visiting,
+  }) {
+    if (!visiting.add(nodeId)) return false;
+    final kids = children[nodeId] ?? const <String>[];
+    if (kids.isEmpty) {
+      visiting.remove(nodeId);
+      return false;
+    }
+    var allSubgroups = true;
+    for (final k in kids) {
+      final edgeLabel = edgeLabels[(nodeId, k)];
+      if (edgeLabel != null && !isIconOnly(edgeLabel)) continue;
+      final text = labels[k] ?? '';
+      if (isIconOnly(text)) {
+        if (!_isSubgroupContainer(
+          nodeId: k,
+          children: children,
+          labels: labels,
+          edgeLabels: edgeLabels,
+          visiting: visiting,
+        )) {
+          allSubgroups = false;
+          break;
+        }
+        continue;
+      }
+      final split = splitBranchText(text);
+      if (!DailyTodoistParser.isKnownSectionHeading(split.heading)) {
+        allSubgroups = false;
+        break;
+      }
+    }
+    visiting.remove(nodeId);
+    return allSubgroups;
   }
 
   /// A branch node may hold just a name (`Deshan`), a heading with its items
@@ -266,103 +600,24 @@ class DailyMindmapParser {
     return (heading: heading, items: items);
   }
 
-  void _emitTaskTree({
-    required String nodeId,
-    required String? parentTaskNodeId,
-    required String sectionLabel,
-    required int? priority,
-    required DateTime? pageDate,
-    required Map<String, String> labels,
-    List<String>? done,
-    required Map<String, List<String>> children,
-    required Map<String, List<String>> incoming,
-    required List<DailyTodoistCreate> creates,
-    required Set<String> emitted,
-    required Map<String, int> createIndex,
-    required StringBuffer md,
-    required int depth,
-  }) {
-    final text = labels[nodeId]?.trim();
-    if (text == null || text.isEmpty) return;
-
-    if (emitted.contains(nodeId)) {
-      // Extra link into an already-emitted task (multi-parent mindmap).
-      if (parentTaskNodeId != null) {
-        final idx = createIndex[nodeId];
-        if (idx != null) {
-          final existing = creates[idx];
-          if (existing.parentNodeId != parentTaskNodeId &&
-              !existing.extraParentNodeIds.contains(parentTaskNodeId)) {
-            creates[idx] = existing.copyWith(
-              extraParentNodeIds: [
-                ...existing.extraParentNodeIds,
-                parentTaskNodeId,
-              ],
-            );
-          }
-        }
-      }
-      return;
-    }
-
-    emitted.add(nodeId);
-    final indent = '  ' * depth;
-    final clean = TaskText.withoutMarks(text);
-    final ticked = TaskText.isTicked(text) && clean.isNotEmpty;
-    // Ticked off on paper: close the existing task instead of creating it;
-    // anything hanging off it stays a task of the section.
-    if (ticked) {
-      done?.add(TaskText.splitNewMarker(clean).text);
-      md.writeln('$indent- [x] $clean');
-    } else {
-      md.writeln('$indent- $clean');
-      creates.add(
-        DailyTodoistParser.taskFromText(
-          text: clean.isEmpty ? text : clean,
-          label: sectionLabel,
-          priority: parentTaskNodeId == null ? priority : null,
-          nodeId: nodeId,
-          parentNodeId: parentTaskNodeId,
-          pageDate: pageDate,
-        ),
-      );
-      createIndex[nodeId] = creates.length - 1;
-    }
-
-    final kids = children[nodeId] ?? const <String>[];
-    for (final childId in kids) {
-      _emitTaskTree(
-        nodeId: childId,
-        parentTaskNodeId: ticked ? parentTaskNodeId : nodeId,
-        sectionLabel: sectionLabel,
-        priority: priority,
-        pageDate: pageDate,
-        done: done,
-        labels: labels,
-        children: children,
-        incoming: incoming,
-        creates: creates,
-        emitted: emitted,
-        createIndex: createIndex,
-        md: md,
-        depth: depth + 1,
-      );
-    }
-  }
-
   static void _collectDoneLeaves({
     required String id,
     required Map<String, List<String>> children,
     required Map<String, String> labels,
     required List<String> done,
     required StringBuffer md,
+    Set<String>? visited,
   }) {
-    final text = labels[id]?.trim();
-    if (text == null || text.isEmpty) return;
+    final seen = visited ?? <String>{};
+    if (!seen.add(id)) return;
+    final text = labels[id]?.trim() ?? '';
     final kids = children[id];
     if (kids == null || kids.isEmpty) {
-      done.add(text);
-      md.writeln('- $text');
+      if (isIconOnly(text)) return;
+      final clean = TaskText.withoutMarks(text);
+      final item = clean.isEmpty ? text : clean;
+      done.add(item);
+      md.writeln('- $item');
       return;
     }
     for (final child in kids) {
@@ -372,6 +627,7 @@ class DailyMindmapParser {
         labels: labels,
         done: done,
         md: md,
+        visited: seen,
       );
     }
   }
