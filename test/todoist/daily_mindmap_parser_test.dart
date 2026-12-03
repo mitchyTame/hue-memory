@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hue_memory/gemini/obsidian_canvas_from_gemini.dart';
 import 'package:hue_memory/ocr/ocr_client.dart';
 import 'package:hue_memory/todoist/daily_mindmap_parser.dart';
+import 'package:hue_memory/todoist/daily_todoist_parser.dart';
 import 'package:hue_memory/writers/canvas_writer.dart';
 
 void main() {
@@ -617,6 +618,174 @@ void main() {
         result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
         ['errands:Post office', 'errands:Pharmacy'],
       );
+    });
+  });
+
+  group('labels are dynamic — no group name decides label vs task', () {
+    // The 3 Dec graph shape with arbitrary group names substituted.
+    DailyMindmapParseResult threeDec({
+      required String edgeGroup,
+      required String iconGroup,
+      required String directGroup,
+    }) {
+      return parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'cal': '📅',
+          'pill': '📋',
+          'a1': 'Task A1',
+          'a2': 'Task A2',
+          'a3': 'Task A3',
+          'grp': iconGroup,
+          'people': '👥',
+          'b1': 'Task B1 @ 18:30',
+          'direct': directGroup,
+          'c1': 'Task C1',
+          'c2': 'Task C2',
+          'c3': 'Task C3',
+        }),
+        edges: [
+          const CanvasEdge(id: 'e1', fromNode: 'hub', toNode: 'cal'),
+          CanvasEdge(
+            id: 'e2',
+            fromNode: 'cal',
+            toNode: 'pill',
+            label: edgeGroup,
+          ),
+          const CanvasEdge(id: 'e3', fromNode: 'pill', toNode: 'a1'),
+          const CanvasEdge(id: 'e4', fromNode: 'pill', toNode: 'a2'),
+          const CanvasEdge(id: 'e5', fromNode: 'pill', toNode: 'a3'),
+          const CanvasEdge(id: 'e6', fromNode: 'cal', toNode: 'grp'),
+          const CanvasEdge(id: 'e7', fromNode: 'grp', toNode: 'people'),
+          const CanvasEdge(id: 'e8', fromNode: 'people', toNode: 'b1'),
+          const CanvasEdge(id: 'e9', fromNode: 'hub', toNode: 'direct'),
+          const CanvasEdge(id: 'e10', fromNode: 'direct', toNode: 'c1'),
+          const CanvasEdge(id: 'e11', fromNode: 'direct', toNode: 'c2'),
+          const CanvasEdge(id: 'e12', fromNode: 'direct', toNode: 'c3'),
+        ],
+        referenceDate: DateTime(2026, 12, 3),
+      );
+    }
+
+    for (final names in const [
+      ['High', 'Events', 'Reminders'],
+      ['Errands', 'Waiting for', 'Ideas'],
+      ['Ideas', 'Errands', 'Waiting for'],
+      ['Events', 'High', 'Calendar'],
+    ]) {
+      test('${names[0]} / ${names[1]} / ${names[2]} each become a label', () {
+        final result = threeDec(
+          edgeGroup: names[0],
+          iconGroup: names[1],
+          directGroup: names[2],
+        );
+        final keys = [
+          for (final n in names) DailyTodoistParser.normalizeSectionKey(n),
+        ];
+        expect(result.sync.sectionLabels, keys);
+        expect(result.sync.creates, hasLength(7));
+        expect(
+          result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+          [
+            '${keys[0]}:Task A1',
+            '${keys[0]}:Task A2',
+            '${keys[0]}:Task A3',
+            '${keys[1]}:Task B1',
+            '${keys[2]}:Task C1',
+            '${keys[2]}:Task C2',
+            '${keys[2]}:Task C3',
+          ],
+        );
+        final contents = result.sync.creates.map((c) => c.content.toLowerCase());
+        for (final n in names) {
+          expect(contents, isNot(contains(n.toLowerCase())));
+        }
+        expect(result.sync.creates.every((c) => c.parentNodeId == null), isTrue);
+      });
+    }
+
+    test('only high / medium / low carry a priority', () {
+      final result = threeDec(
+        edgeGroup: 'High',
+        iconGroup: 'Errands',
+        directGroup: 'Low',
+      );
+      int? priorityOf(String label) =>
+          result.sync.creates.firstWhere((c) => c.label == label).priority;
+      expect(priorityOf('high'), 4);
+      expect(priorityOf('errands'), isNull);
+      expect(priorityOf('low'), 2);
+    });
+
+    test('plain-word container over two groups is not itself a label', () {
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'cal': 'Calendar',
+          'g1': 'Waiting for',
+          'p1': '👥',
+          't1': 'Alice reply',
+          'g2': 'Ideas',
+          'p2': '💡',
+          't2': 'Try dark mode',
+        }),
+        edges: links([
+          ('hub', 'cal'),
+          ('cal', 'g1'),
+          ('g1', 'p1'),
+          ('p1', 't1'),
+          ('cal', 'g2'),
+          ('g2', 'p2'),
+          ('p2', 't2'),
+        ]),
+        referenceDate: DateTime(2026, 12, 3),
+      );
+      expect(result.sync.sectionLabels, ['waiting for', 'ideas']);
+      expect(
+        result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+        ['waiting for:Alice reply', 'ideas:Try dark mode'],
+      );
+    });
+
+    test('any plain name off the hub with written tasks is a label', () {
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'g': 'Calendar',
+          't1': 'Dentist',
+          'solo': '[Waiting for]',
+        }),
+        edges: links([('hub', 'g'), ('g', 't1'), ('hub', 'solo')]),
+        referenceDate: DateTime(2026, 12, 3),
+      );
+      expect(result.sync.sectionLabels, ['calendar', 'waiting for']);
+      expect(
+        result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+        ['calendar:Dentist'],
+      );
+    });
+
+    test('done branch is still the close-list when reached via an icon', () {
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'cal': '📅',
+          'done': 'Done',
+          'd1': 'Ship release',
+          'g': 'Ideas',
+          'i1': 'Try dark mode',
+        }),
+        edges: links([
+          ('hub', 'cal'),
+          ('cal', 'done'),
+          ('done', 'd1'),
+          ('cal', 'g'),
+          ('g', 'i1'),
+        ]),
+        referenceDate: DateTime(2026, 12, 3),
+      );
+      expect(result.sync.done, ['Ship release']);
+      expect(result.sync.sectionLabels, ['ideas']);
     });
   });
 }

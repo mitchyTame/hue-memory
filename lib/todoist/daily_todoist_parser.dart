@@ -263,31 +263,6 @@ class DailyTodoistParser {
     }
   }
 
-  static const Set<String> _knownSectionKeys = {
-    'done',
-    'completed',
-    'complete',
-    'logs',
-    'log',
-    'notes',
-    'note',
-    'high',
-    'important',
-    'priority',
-    'medium',
-    'med',
-    'low',
-    'events',
-    'event',
-    'reminders',
-    'reminder',
-  };
-
-  /// True when [rawLabel] matches one of the built-in section keywords
-  /// (priority, events, reminders, done, notes/logs).
-  static bool isKnownSectionHeading(String rawLabel) =>
-      _knownSectionKeys.contains(normalizeSectionKey(rawLabel));
-
   /// Optional Todoist priority for a create label (4 = urgent).
   static int? priorityForLabel(String label) {
     switch (label) {

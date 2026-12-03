@@ -198,7 +198,7 @@ class DailyMindmapParser {
       required String edgeLabel,
       required String targetNodeId,
     }) {
-      final action = DailyTodoistParser.classifySection(edgeLabel);
+      final action = _classifyGroup(edgeLabel);
       if (action.isSkip) return;
 
       final targetText = labels[targetNodeId] ?? '';
@@ -240,8 +240,7 @@ class DailyMindmapParser {
       if (md.isNotEmpty) md.writeln();
       md.writeln('**${_displayHeading(label, edgeLabel)}:**');
 
-      if (targetIsIcon ||
-          (targetKids.isNotEmpty && _isGenericContainer(targetText))) {
+      if (targetIsIcon) {
         for (final taskId in targetKids) {
           emitTaskTree(
             fromNodeId: targetNodeId,
@@ -256,8 +255,7 @@ class DailyMindmapParser {
       }
 
       final targetSplit = splitBranchText(targetText);
-      if (DailyTodoistParser.normalizeSectionKey(targetSplit.heading) ==
-          label) {
+      if (_classifyGroup(targetSplit.heading).label == label) {
         emitInlineItems(
           branchId: targetNodeId,
           items: targetSplit.items,
@@ -292,7 +290,7 @@ class DailyMindmapParser {
       required ({String heading, List<String> items}) split,
     }) {
       if (split.heading.isEmpty) return;
-      final action = DailyTodoistParser.classifySection(split.heading);
+      final action = _classifyGroup(split.heading);
       if (action.isSkip) return;
 
       final kids = children[branchId] ?? const <String>[];
@@ -380,14 +378,6 @@ class DailyMindmapParser {
           );
         }
         iconTrail.remove(nodeId);
-        return;
-      }
-
-      final split = splitBranchText(text);
-      if (split.heading.isNotEmpty &&
-          DailyTodoistParser.isKnownSectionHeading(split.heading) &&
-          (kids.isNotEmpty || split.items.isNotEmpty)) {
-        emitSectionNode(branchId: nodeId, split: split);
         return;
       }
 
@@ -501,17 +491,9 @@ class DailyMindmapParser {
 
   static final RegExp _hasWordChar = RegExp(r'[\p{L}\p{N}]', unicode: true);
   static final RegExp _bracketedIcon = RegExp(
-    r'^[\[(]\s*(?:'
-    r'[^\])]*\b(?:icons?|symbols?|pill|ellipse|circle|box|sketch|drawing|glyph|badge|bubble)\b[^\])]*'
-    r'|(?:calendar(?:\s*/\s*table)?|table|list|task[\s-]?list|tasks|checklist|clock|alarm|person|persons|people|users?)'
-    r')\s*[\])]$',
+    r'^[\[(]\s*[^\])]*\b(?:icons?|symbols?|emoji|pill|ellipse|glyph|sketch|drawing|badge)\b[^\])]*[\])]$',
     caseSensitive: false,
   );
-  static final RegExp _genericContainer = RegExp(
-    r'^(?:tasks?|to-?do(?:s| list)?|task[\s-]?list|checklist|list|items?)$',
-    caseSensitive: false,
-  );
-
   /// True when a mindmap node holds only a drawn icon / emoji / empty shape
   /// (or a bracketed icon placeholder such as `[calendar icon]`) rather than
   /// written words.
@@ -523,12 +505,28 @@ class DailyMindmapParser {
     return stripped.isEmpty || !_hasWordChar.hasMatch(stripped);
   }
 
-  static bool _isGenericContainer(String raw) =>
-      _genericContainer.hasMatch(DailyTodoistParser.normalizeSectionKey(raw));
+  static final RegExp _wrappingBrackets = RegExp(r'^[\[(]\s*(.*?)\s*[\])]$');
 
-  /// True when every outgoing child of [nodeId] is itself a sub-group (via an
-  /// edge label or a known section heading), so [nodeId] acts purely as a
-  /// connector rather than a section label of its own.
+  /// Group name as written, without wrapping `[ ]` / `( )`.
+  static String _stripBrackets(String raw) {
+    var t = raw.trim();
+    while (true) {
+      final m = _wrappingBrackets.firstMatch(t);
+      if (m == null) return t;
+      t = m.group(1)!.trim();
+    }
+  }
+
+  /// A group's Todoist label comes from its own text (lowercased, icons and
+  /// brackets stripped) whatever it is called. Only `done` / journal noise
+  /// are special, and only high / medium / low carry a priority.
+  static DailySectionAction _classifyGroup(String rawName) =>
+      DailyTodoistParser.classifySection(_stripBrackets(rawName));
+
+  /// True when every outgoing child of [nodeId] is itself a group — named by
+  /// an edge label, or a written name whose items hang off drawn icons — so
+  /// [nodeId] only connects groups and is not a label of its own. Purely
+  /// structural: no group name is ever compared against a list.
   static bool _isSubgroupContainer({
     required String nodeId,
     required Map<String, List<String>> children,
@@ -560,8 +558,10 @@ class DailyMindmapParser {
         }
         continue;
       }
-      final split = splitBranchText(text);
-      if (!DailyTodoistParser.isKnownSectionHeading(split.heading)) {
+      // A written name whose items hang off drawn icons (not off other
+      // written boxes) is a group in its own right.
+      final grand = children[k] ?? const <String>[];
+      if (grand.isEmpty || !grand.every((g) => isIconOnly(labels[g] ?? ''))) {
         allSubgroups = false;
         break;
       }
