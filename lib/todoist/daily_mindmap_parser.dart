@@ -462,13 +462,14 @@ class DailyMindmapParser {
         final grandkids = children[childId] ?? const <String>[];
         if (split.items.isEmpty &&
             grandkids.isNotEmpty &&
-            _isSubgroupContainer(
-              nodeId: childId,
-              children: children,
-              labels: labels,
-              edgeLabels: edgeLabels,
-              visiting: <String>{},
-            )) {
+            _wrappedGroupCount(
+                  nodeId: childId,
+                  children: children,
+                  labels: labels,
+                  edgeLabels: edgeLabels,
+                  visiting: <String>{},
+                ) >=
+                2) {
           if (visitedHubConnectors.add(childId)) {
             walkHubChildren(childId);
           }
@@ -525,51 +526,75 @@ class DailyMindmapParser {
   static DailySectionAction _classifyGroup(String rawName) =>
       DailyTodoistParser.classifySection(_stripBrackets(rawName));
 
-  /// True when every outgoing child of [nodeId] is itself a group — named by
-  /// an edge label, or a written name whose items hang off drawn icons — so
-  /// [nodeId] only connects groups and is not a label of its own. Purely
-  /// structural: no group name is ever compared against a list.
-  static bool _isSubgroupContainer({
+  /// How many groups [nodeId] wraps when it only connects groups, else 0.
+  /// A group is a child named by an edge label, or a written name whose items
+  /// hang off drawn icons that lead on to written items. A wrapper needs at
+  /// least two groups: one written box with one icon beside it is a task
+  /// with a drawn annotation, not a group, and its parent stays the label.
+  /// Purely structural: no name is ever compared against a list.
+  static int _wrappedGroupCount({
     required String nodeId,
     required Map<String, List<String>> children,
     required Map<String, String> labels,
     required Map<(String, String), String> edgeLabels,
     required Set<String> visiting,
   }) {
-    if (!visiting.add(nodeId)) return false;
+    if (!visiting.add(nodeId)) return 0;
     final kids = children[nodeId] ?? const <String>[];
-    if (kids.isEmpty) {
-      visiting.remove(nodeId);
-      return false;
-    }
-    var allSubgroups = true;
+    var groups = 0;
     for (final k in kids) {
       final edgeLabel = edgeLabels[(nodeId, k)];
-      if (edgeLabel != null && !isIconOnly(edgeLabel)) continue;
+      if (edgeLabel != null && !isIconOnly(edgeLabel)) {
+        groups++;
+        continue;
+      }
       final text = labels[k] ?? '';
       if (isIconOnly(text)) {
-        if (!_isSubgroupContainer(
+        final inner = _wrappedGroupCount(
           nodeId: k,
           children: children,
           labels: labels,
           edgeLabels: edgeLabels,
           visiting: visiting,
-        )) {
-          allSubgroups = false;
+        );
+        if (inner == 0) {
+          groups = 0;
           break;
         }
+        groups += inner;
         continue;
       }
-      // A written name whose items hang off drawn icons (not off other
-      // written boxes) is a group in its own right.
       final grand = children[k] ?? const <String>[];
-      if (grand.isEmpty || !grand.every((g) => isIconOnly(labels[g] ?? ''))) {
-        allSubgroups = false;
+      final isGroup = grand.isNotEmpty &&
+          grand.every(
+            (g) =>
+                isIconOnly(labels[g] ?? '') &&
+                _leadsToWriting(g, children, labels, <String>{}),
+          );
+      if (!isGroup) {
+        groups = 0;
         break;
       }
+      groups++;
     }
     visiting.remove(nodeId);
-    return allSubgroups;
+    return groups;
+  }
+
+  static bool _leadsToWriting(
+    String id,
+    Map<String, List<String>> children,
+    Map<String, String> labels,
+    Set<String> seen,
+  ) {
+    if (!seen.add(id)) return false;
+    for (final k in children[id] ?? const <String>[]) {
+      final text = labels[k] ?? '';
+      if (!isIconOnly(text) || _leadsToWriting(k, children, labels, seen)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// A branch node may hold just a name (`Deshan`), a heading with its items

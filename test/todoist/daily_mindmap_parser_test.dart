@@ -802,6 +802,74 @@ void main() {
       expect(result.sync.creates.every((c) => c.priority == null), isTrue);
     });
 
+    test('tasks carrying a drawn icon stay tasks; their parent stays the label',
+        () {
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'cal': '📅',
+          'pill': '📋',
+          'bolt': 'bolt | 16:50',
+          'rem': 'Reminders',
+          'r1': 'Book Car Service',
+          'r1i': '🔔',
+          'r2': 'Screening',
+          'r2i': '📅',
+          'solo': 'Errands',
+          'e1': 'Post office',
+          'e1i': '✉️',
+        }),
+        edges: [
+          const CanvasEdge(id: 'e1', fromNode: 'hub', toNode: 'cal'),
+          const CanvasEdge(
+            id: 'e2',
+            fromNode: 'cal',
+            toNode: 'pill',
+            label: 'High',
+          ),
+          const CanvasEdge(id: 'e3', fromNode: 'pill', toNode: 'bolt'),
+          ...links([
+            ('hub', 'rem'),
+            ('rem', 'r1'),
+            ('r1', 'r1i'),
+            ('rem', 'r2'),
+            ('r2', 'r2i'),
+            ('hub', 'solo'),
+            ('solo', 'e1'),
+            ('e1', 'e1i'),
+          ]),
+        ],
+        referenceDate: DateTime(2026, 12, 3),
+      );
+      expect(result.sync.sectionLabels, ['high', 'reminders', 'errands']);
+      expect(
+        result.sync.creates.map((c) => '${c.label}:${c.content}').toList(),
+        [
+          'high:bolt',
+          'reminders:Book Car Service',
+          'reminders:Screening',
+          'errands:Post office',
+        ],
+      );
+    });
+
+    test('a written name with one icon-led note is a task, not a wrapper', () {
+      final result = parser.parse(
+        regions: nodes({
+          'hub': "03 Dec '26",
+          'g': 'Calendar',
+          't': 'Dentist',
+          'i': '📞',
+          'note': 'ask about x-rays',
+        }),
+        edges: links([('hub', 'g'), ('g', 't'), ('t', 'i'), ('i', 'note')]),
+        referenceDate: DateTime(2026, 12, 3),
+      );
+      expect(result.sync.sectionLabels, ['calendar']);
+      expect(result.sync.creates.first.label, 'calendar');
+      expect(result.sync.creates.first.content, 'Dentist');
+    });
+
     test('done branch is still the close-list when reached via an icon', () {
       final result = parser.parse(
         regions: nodes({
