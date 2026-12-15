@@ -42,7 +42,7 @@ dependencies:
   # Pinned: 13.4.1 pulls android_file_picker 2.2.2, which breaks
   # `flutter build apk --release` (:android_file_picker:compileReleaseKotlin).
   file_picker: 13.3.2
-  http: ^1.6.0
+  http: ^1.7.0
   saf: ^2.1.2
   camera: ^0.12.2
   yaml: ^3.1.4
