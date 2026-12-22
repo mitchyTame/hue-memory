@@ -51,7 +51,7 @@ dependencies:
   mistralai_dart: ^9.0.0
   google_generative_ai: ^0.4.7
   image: ^4.13.1
-  material_ui: ^1.11.1
+  material_ui: ^1.14.0
 
 dev_dependencies:
   flutter_test:
