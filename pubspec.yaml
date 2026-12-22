@@ -46,7 +46,7 @@ dependencies:
   saf: ^2.1.2
   camera: ^0.12.2
   yaml: ^3.1.4
-  pdf: ^3.13.1
+  pdf: ^3.14.0
   flutter_secure_storage: ^11.2.0
   mistralai_dart: ^9.0.0
   google_generative_ai: ^0.4.7
