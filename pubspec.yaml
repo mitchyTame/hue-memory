@@ -37,7 +37,7 @@ dependencies:
   google_fonts: ^9.0.0
   path: ^1.9.1
   intl: ^0.20.3
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   shared_preferences: ^2.5.6
   # Pinned: 13.4.1 pulls android_file_picker 2.2.2, which breaks
   # `flutter build apk --release` (:android_file_picker:compileReleaseKotlin).
